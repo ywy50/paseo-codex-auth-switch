@@ -1,5 +1,12 @@
-import type { PaseoApi, PaseoAgentTimelineEvent } from "@getpaseo/client";
+import type { PluginHookContext } from "@getpaseo/plugin/server";
 import type { SpendingLedger } from "./spending";
+
+// Git and archive installs only have the plugin SDK available. Paseo
+// resolves even type-only imports while checking plugin boundaries.
+type PaseoApi = PluginHookContext["paseo"];
+type Agent = ReturnType<PaseoApi["agents"]["ref"]>;
+type TimelineHandler = Parameters<Agent["timeline"]["subscribe"]>[0];
+type PaseoAgentTimelineEvent = Parameters<TimelineHandler>[0];
 
 type Watch = { stop: () => void; ready: Promise<void> };
 export class SpendMonitor {

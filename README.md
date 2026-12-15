@@ -2,14 +2,15 @@
 
 ## Quick start
 
-On the daemon machine, enable **Settings → Plugins → Enable plugins**. From this checkout, install the plugin and check the host's normal Codex login.
+Use Paseo 0.21.0 or newer, the built-in Codex provider and a Unix daemon host with symlinks. Enable **Settings → Plugins → Enable plugins**. From the checkout or extracted release directory on the daemon host, check the normal login, install the plugin and confirm it shows **running**.
 
 ```bash
-paseo plugin install "$PWD"
 codex login status
+paseo plugin install "$PWD"
+paseo plugin ls codex-auth
 ```
 
-If Codex already uses ChatGPT, create or open the default key file with owner-only access.
+Keep that directory in place. Paseo loads the source from it and supplies the runtime libraries. If Codex already uses ChatGPT, create or open the default key file with owner-only access.
 
 ```bash
 mkdir -p ~/.secrets
@@ -18,7 +19,7 @@ chmod 600 ~/.secrets/paseo-codexapi
 nano ~/.secrets/paseo-codexapi
 ```
 
-Save one OpenAI API key on a single line in a regular file. In an idle **Codex** conversation, open **Codex: ChatGPT login** above the composer and choose **Use API key**. Choose **Use ChatGPT login** to restore that session's normal launch environment.
+Save one OpenAI API key on a single line in a regular file. Check the configured provider and endpoint before using a real key. In an idle **Codex** conversation, open **Codex: ChatGPT login** above the composer and choose **Use API key**. Choose **Use ChatGPT login** to restore that session's normal launch environment.
 
 The picker shows the **selected mode**. It cannot tell which account Codex actually uses. If the normal login is missing or uses an API key, see [Check credentials](docs/cookbook/credentials.md) first.
 
@@ -28,7 +29,7 @@ The composer menu switches one saved conversation at a time.
 
 ![Codex picker with Work selected and ChatGPT and Personal available](assets/picker.png)
 
-Open **Codex API keys** in the sidebar or **Settings → Plugins → Codex Auth Switch** to edit a key.
+Open **Codex API keys** in the sidebar or **Settings → Plugins → Codex Auth Switch** to edit a key. If the sidebar item is hidden, enable it under **Settings → Sidebar**.
 
 ![Editing a key file, monthly budget and rollover schedule](assets/settings.png)
 
@@ -42,6 +43,7 @@ These previews render the plugin's menu and settings with a simulated Paseo host
 
 | Symptom or task | Guide |
 | --- | --- |
+| Installation failed or the plugin ID is already configured | [Check the existing installation](docs/cookbook/switching.md) |
 | The picker is missing or switching fails | [Restore the picker and recover a session](docs/cookbook/switching.md) |
 | The host uses the wrong login, a key was removed or a request fails | [Check credentials](docs/cookbook/credentials.md) |
 | Costs are missing or the remaining allowance looks wrong | [Reconcile spending](docs/cookbook/spending.md) |
@@ -68,7 +70,7 @@ Paseo may report tokens without dollar costs. The plugin only adds reported USD 
 
 ### Credentials and state
 
-Untouched sessions keep their original environment. ChatGPT mode restores that environment. API mode uses a separate `CODEX_HOME` per agent. The plugin copies the host's configuration, selects file credentials and shares the session directories, session index, skills, prompts and instructions through symlinks. The SQLite directory is shared. Custom endpoints, forced logins and nonstandard history paths can change the result. Check the destination before using a real key.
+Untouched sessions keep their original environment. ChatGPT mode restores that environment. API mode uses a separate `CODEX_HOME` per agent. The plugin copies the host's configuration, selects file credentials and shares the session directories, session index, skills, prompts and instructions through symlinks. The SQLite directory is shared. Codex sends prompts and tool results to its configured provider. A custom endpoint may receive the selected credential. Forced logins and nonstandard history paths can change the result. Check the destination before using a real key.
 
 The daemon keeps the following files under `$PASEO_HOME/codex-auth`, normally `~/.paseo/codex-auth`.
 
@@ -80,7 +82,7 @@ The daemon keeps the following files under `$PASEO_HOME/codex-auth`, normally `~
 
 On upgrade, each database imports its matching JSON file once, on first use. Original files remain unchanged. Older builds read only the original JSON, so a downgrade will miss newer selections and spending. See [Recover local state](docs/cookbook/storage.md) before restoring a backup.
 
-The credential copy has mode 0600. The plugin tries to remove it on agent close or return to normal login. Crashes can leave copies. Protect these directories and backups. The normal Codex login file stays untouched. Settings hold names, paths and budgets. The picker receives IDs and names. Only use trusted hosts, clients and projects.
+The credential copy has mode 0600. The plugin tries to remove it on agent close or return to normal login. Crashes can leave copies. Protect these directories and backups. The normal Codex login file stays untouched. Settings hold names, paths and budgets. The picker receives IDs and names. Settings and spending screens also receive file paths and budget data. The plugin never returns the key contents to the picker. Only use trusted hosts, clients and projects.
 
 ## Development
 
@@ -131,7 +133,7 @@ Inspect `assets/` and `dist/preview/spending-compact.png`. A preview cannot veri
 
 ## Releasing
 
-The repository is private. Use a local checkout until a release is available. See the [changelog](CHANGELOG.md) and [release procedure](docs/releasing.md) for checks, tags, verified archives and eventual registry submission.
+Use a checkout while the first release is in preparation. The [release procedure](docs/releasing.md) covers version tags, archive verification and registry submission. See the [changelog](CHANGELOG.md) for changes.
 
 ## Layout
 

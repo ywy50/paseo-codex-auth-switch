@@ -25,7 +25,7 @@ Changing the normal login can affect other sessions. If the host intentionally u
 For API mode, open **Codex API keys → Edit**. Confirm the path is on this host. For the default path, check readability and a single nonempty line without printing the key. A nonzero exit means the check failed.
 
 ```bash
-test -r "$HOME/.secrets/paseo-codexapi" && awk 'NF {n++} END {exit n != 1}' "$HOME/.secrets/paseo-codexapi"
+test -f "$HOME/.secrets/paseo-codexapi" && test -r "$HOME/.secrets/paseo-codexapi" && awk 'NF {n++} END {exit n != 1}' "$HOME/.secrets/paseo-codexapi"
 ```
 
 Correct the existing entry and save it. If the entry was deleted, select an available key. To pick up a rotated file, switch away and back while idle.

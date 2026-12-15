@@ -70,3 +70,31 @@ test("release sections require a real date and can only appear once", () => {
     /Duplicate/
   );
 });
+
+test("source installs only import host libraries, including type-only imports", async () => {
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const { preProcessFile } = await import("typescript");
+  const allowed = new Set([
+    "@getpaseo/plugin",
+    "@getpaseo/plugin/server",
+    "@getpaseo/plugin/client",
+    "@getpaseo/plugin/client/ui",
+    "@tanstack/react-query",
+    "react",
+    "react-native",
+    "zod",
+  ]);
+  const files = ["index.server.ts", "index.client.tsx"];
+  for (const dir of ["server", "shared", "client"]) {
+    for (const name of readdirSync(dir, { recursive: true })) {
+      if (/\.tsx?$/.test(name)) files.push(dir + "/" + name);
+    }
+  }
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    for (const { fileName } of preProcessFile(source, true, true).importedFiles) {
+      if (fileName.startsWith(".") || fileName.startsWith("node:")) continue;
+      assert.ok(allowed.has(fileName), file + " imports " + fileName);
+    }
+  }
+});

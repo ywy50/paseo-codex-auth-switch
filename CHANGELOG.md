@@ -25,3 +25,4 @@
 - Prevent reconnects from replacing a newer key selection's spending baseline.
 - Keep spending queries separate across hosts. Refresh clean forms after remote changes, protect unsaved edits and skip malformed stored drafts.
 - Reject duplicate release sections and invalid release dates.
+- Fix installation from Git or an extracted release on hosts without development dependencies.

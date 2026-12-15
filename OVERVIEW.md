@@ -14,7 +14,7 @@ Open Codex API keys in the sidebar. Each entry needs a unique name and a daemon-
 
 ## Data and permissions
 
-The daemon reads the selected key, copies Codex configuration and writes a private plaintext credential file for the agent. Codex uses it for requests to the configured provider. The picker receives key names and IDs. The daemon stores session choices and recorded spending locally. Agent close or switching back normally removes the credential copy. Crashes and backups may retain it.
+The daemon reads the selected key, copies Codex configuration and writes a private plaintext credential file for the agent. Codex sends prompts and tool results to its configured provider. A custom endpoint may receive the selected credential. Check the destination before using a real key. The picker receives key names and IDs. Settings and spending screens also receive file paths and budget data. The plugin reads turn IDs, timestamps and reported usage to track spending. The daemon stores session choices and recorded spending locally. Web clients can keep unsaved settings in session storage. Agent close or switching back normally removes the credential copy. Crashes and backups may retain it.
 
 ## Limits
 

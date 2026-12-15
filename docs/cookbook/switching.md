@@ -20,6 +20,17 @@ If disabled, enable plugins in host settings and enable Codex Auth Switch. If lo
 paseo plugin logs codex-auth
 ```
 
+A failed install can leave `codex-auth` configured. If another install says the ID is taken, check **Source** and **Status** in the listing above. A running entry needs no second install. For a failed local installation, restore the corrected source at the same path. If the log mentions the type dependency `@getpaseo/client`, use the corrected release. Avoid removing the plugin just to retry, since removal deletes Paseo settings.
+
+After active turns finish, reload the corrected local plugin and check its status. A change to a launch hook can cause an agent to reopen before its next prompt. The daemon can stay running.
+
+```bash
+paseo plugin reload codex-auth
+paseo plugin ls codex-auth
+```
+
+For a managed Git installation, update through Paseo. Leave the managed directory untouched.
+
 On both client and daemon use Paseo 0.21.0 or newer. Open a saved workspace session using the built-in Codex provider. A draft, a different provider or a custom provider ID will not show the picker.
 
 If switching failed, [check the selected key](credentials.md). Retry from the composer. If the previous choice was restored but the agent did not reopen, reload that agent in Paseo.

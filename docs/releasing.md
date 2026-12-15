@@ -2,13 +2,15 @@
 
 ## Prepare the version
 
-Use Node.js 24. The first planned version is 0.1.0. For later releases choose patch for fixes, minor for compatible features and major for breaking settings or session changes. To increment the patch and both lockfile versions without tagging, run this from the checkout.
+Use Node.js 24. The package and both lockfile entries already specify 0.1.0. Keep this version for the first release and skip the increment command below. For later releases choose patch for fixes, minor for compatible features and major for breaking settings or session changes. To increment the patch and both lockfile versions without tagging, run this from the checkout.
 
 ```bash
 npm version patch --no-git-tag-version
 ```
 
 Move the relevant **Unreleased** entries in [CHANGELOG.md](../CHANGELOG.md) into a dated heading such as `## [0.1.0] - 2026-12-15` using the actual release date. Keep **Unreleased**. The dated section becomes the release notes.
+
+For the first public release, review the repository history for private information before changing visibility. Update the README quick start with the Git install command pinned to the release tag. Keep the local checkout instructions as an alternative. Remove the first-release notice once the release is available.
 
 Review the Paseo minimum in the manifest, README and overview. Refresh and inspect [the previews](../README.md#recreate-the-previews) after UI changes. Check both the app and daemon before claiming live switching support.
 
@@ -24,7 +26,29 @@ npm run test:codex
 node tools/release.mjs "v$(node -p 'require("./package.json").version')" dist/release-notes.md
 ```
 
-Review the notes. Commit and push the release changes to main through the normal review process. Wait for Checks to pass. Fetch the published commit and confirm its SHA matches the reviewed checkout before creating an annotated tag.
+Review the notes and commit the release changes locally. Before tagging, test a clean export of that commit on an isolated daemon with plugins enabled. Run the typecheck above first. Use a fresh daemon home because even a failed installation can reserve the plugin ID. A development checkout can hide imports that fail on a source-only installation.
+
+```bash
+candidate=$(mktemp -d) &&
+git archive HEAD | tar -xf - -C "$candidate" &&
+test ! -e "$candidate/node_modules"
+```
+
+Check the test daemon home and plugin switch before installing. Run these commands only in the shell targeting that test daemon.
+
+```bash
+paseo daemon status --json
+```
+
+Install the clean export and confirm the plugin reaches the running state.
+
+```bash
+paseo plugin install "$candidate"
+paseo plugin ls codex-auth
+paseo plugin logs codex-auth
+```
+
+Push the tested release commit to main through the normal review process. Wait for Checks to pass. Fetch the published commit and confirm its SHA matches the reviewed checkout before creating an annotated tag.
 
 ```bash
 git fetch origin
@@ -50,22 +74,51 @@ The read-only job checks main ancestry, package and lockfile versions, release n
 
 ## Verify the archive
 
-Download one release's archive and checksum into an empty directory. Verify the checksum before extracting the source.
+From the reviewed checkout, resolve the annotated tag to its commit and download both release assets into a fresh directory. Keep this shell open for the steps below.
+
+```bash
+tag="v$(node -p 'require("./package.json").version')" &&
+commit=$(git rev-parse "$tag^{commit}") &&
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) &&
+archive=$(mktemp -d) &&
+gh release download "$tag" --repo "$repo" --dir "$archive" --pattern '*.tar.gz*' &&
+cd "$archive" &&
+printf '%s %s\n' "$tag" "$commit"
+```
+
+For a release built from a public repository, verify the workflow provenance.
+
+```bash
+gh attestation verify "paseo-codex-auth-switch-$tag.tar.gz" --repo "$repo" --source-ref "refs/tags/$tag" --source-digest "$commit"
+```
+
+Verify the checksum before extracting the source.
 
 ```bash
 sha256sum -c paseo-codex-auth-switch-v*.tar.gz.sha256 &&
 tar -xzf paseo-codex-auth-switch-v*.tar.gz
 ```
 
-Install the extracted directory on a test daemon. Paseo supplies runtime dependencies.
+Use a shell targeting an isolated test daemon with plugins enabled. Check the target before installing the extracted directory. Paseo supplies runtime dependencies. Verify that the installed ID is `codex-auth`, its status is `running` and the plugin reports ready.
 
 ```bash
 paseo plugin install "$PWD"/paseo-codex-auth-switch-v*/
 paseo plugin ls codex-auth
+paseo plugin logs codex-auth
 ```
 
 Retry transient failures. Fix source failures on main with a new patch version. Never move a tag used for a published release or registry review.
 
 ## Registry submission
 
-Keep distribution private until the owner decides otherwise. If the repository becomes public, verify the release and use [Paseo's live issue chooser](https://github.com/getpaseo/plugins/issues/new/choose). Follow its current submission or update form. Provide the tag, full commit SHA and change summary. Keep installation commands out of [OVERVIEW.md](../OVERVIEW.md).
+Keep distribution private until the owner approves publication. The [Paseo publishing guide](https://paseo.sh/docs/plugins/publishing.md) requires a public source for registry review. This project uses GitHub. It does not publish to npm.
+
+After verifying the public archive, open [Submit a plugin](https://github.com/getpaseo/plugins/issues/new?template=submit-plugin.yml) from the [live issue chooser](https://github.com/getpaseo/plugins/issues/new/choose). Use the current form so GitHub applies the **submission** label.
+
+1. Title the first issue **Codex Auth Switch**. For a later Git update, identify the existing listing and new version.
+2. Append `/tree/` and the release tag to the public repository URL. Put that tagged URL in **Source**. Give the full commit SHA in the issue body. Use the commit that the annotated tag resolves to.
+3. Select **Providers** first and **Utils** for the budget tools. Include **Sidebar** for the key management screen.
+4. Summarize per-session switching, credential storage, provider access and the limits of cost tracking. Link the release and English interface images from the reviewed commit. Report the checks that passed and identify simulated previews.
+5. Confirm the bot opens a review PR for the intended commit. Follow [Paseo's review policy](https://github.com/getpaseo/plugins/blob/main/REVIEW.md). Reply on the review PR when asked for changes. Submit each new Git release for review and link any superseded submission.
+
+Keep installation commands out of [OVERVIEW.md](../OVERVIEW.md). After approval, confirm the published listing and its pinned revision before adding the registry install command to the README.
