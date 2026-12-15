@@ -46,7 +46,11 @@ export default function contribute(server: PluginServerContext) {
   const switchBaselines = new Map<string, number>();
   const freshAgents = new Set<string>();
   const locks = new Set<string>();
-  const viewers = new Map<string, Set<(data: PickerState) => Promise<void>>>();
+  type Viewer = {
+    push: (data: PickerState) => Promise<void>;
+    labelOnly?: boolean;
+  };
+  const viewers = new Map<string, Set<Viewer>>();
   type Settings = Awaited<ReturnType<typeof settings.read>>;
   function catalog(current: Settings) {
     const entries = current.status === "ready" ? current.values.keyFiles : [];
@@ -64,42 +68,53 @@ export default function contribute(server: PluginServerContext) {
       cached = catalog(current);
     return cached;
   }
+  // A closed pill needs at most one name. Only send the full menu to an
+  // open popover or a client that predates the optional labelOnly flag.
+  function snapshot(
+    selected: AuthMode,
+    current: Settings,
+    labelOnly?: boolean
+  ): PickerState {
+    const { choices, byId, invalid } = config(current);
+    if (!labelOnly) return { selected, keys: choices, invalid };
+    const id = selectedKeyId(selected);
+    const entry = id ? byId.get(id) : undefined;
+    return {
+      selected,
+      invalid,
+      single: choices.length === 1,
+      keys: entry ? [{ id: entry.id, name: entry.name }] : [],
+    };
+  }
   function publish(agentId: string, current: Settings) {
     const listeners = viewers.get(agentId);
     if (!listeners) return;
-    const event = {
-      selected: modes.get(agentId) ?? "regular",
-      keys: config(current).choices,
-      invalid: config(current).invalid,
-    };
-    for (const push of listeners)
-      void push(event).catch(() => {
-        listeners.delete(push);
-        if (!listeners.size && viewers.get(agentId) === listeners)
-          viewers.delete(agentId);
-      });
+    const selected = modes.get(agentId) ?? "regular";
+    let menu: PickerState | undefined, pill: PickerState | undefined;
+    for (const viewer of listeners) {
+      const event = viewer.labelOnly
+        ? (pill ??= snapshot(selected, current, true))
+        : (menu ??= snapshot(selected, current));
+      void viewer.push(event).catch(() => removeViewer(agentId, viewer));
+    }
+  }
+  function removeViewer(id: string, viewer: Viewer) {
+    const listeners = viewers.get(id);
+    if (listeners?.delete(viewer) && !listeners.size) viewers.delete(id);
   }
   const stopSettings = settings.subscribe((current) => {
     for (const id of viewers.keys()) publish(id, current);
     invalidate();
   });
-  server.handle(picker, async ({ agentId }, { push }) => {
+  server.handle(picker, async ({ agentId, labelOnly }, { push }) => {
     const current = await settings.read();
-    const listeners =
-      viewers.get(agentId) ?? new Set<(data: PickerState) => Promise<void>>();
+    const listeners = viewers.get(agentId) ?? new Set<Viewer>();
+    const viewer = { push, labelOnly };
+    listeners.add(viewer);
     viewers.set(agentId, listeners);
-    listeners.add(push);
-    const remove = () => {
-      listeners.delete(push);
-      if (!listeners.size && viewers.get(agentId) === listeners)
-        viewers.delete(agentId);
-    };
+    const remove = () => removeViewer(agentId, viewer);
     try {
-      await push({
-        selected: modes.get(agentId) ?? "regular",
-        keys: config(current).choices,
-        invalid: config(current).invalid,
-      });
+      await push(snapshot(modes.get(agentId) ?? "regular", current, labelOnly));
     } catch (error) {
       remove();
       throw error;

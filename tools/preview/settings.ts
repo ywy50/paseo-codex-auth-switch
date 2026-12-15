@@ -104,7 +104,11 @@ export function useAgent(_:string,select:any){return select({provider:"codex",st
 export function useSubscription(contract:any,input:any,receive:any){
  useEffect(()=>{
   if(contract.name!=="codex-auth.picker")return;
-  const notify=()=>receive({selected,keys:demo.keys.map(({id,name})=>({id,name})),invalid:false});
+  const notify=()=>{
+    const keys=demo.keys.map(({id,name})=>({id,name}));
+    const selectedId=selected==="api"?"default":selected.slice(4);
+    receive({selected,keys:input.labelOnly?keys.filter(key=>key.id===selectedId):keys,single:keys.length===1,invalid:false});
+  };
   listeners.add(notify);notify();
   return ()=>{listeners.delete(notify)};
  },[contract]);

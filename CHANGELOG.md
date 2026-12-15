@@ -15,3 +15,4 @@
 - Import existing selections and spending into indexed SQLite databases on first use. Keep the old JSON files as pre-upgrade snapshots.
 - Reuse unchanged home links and configuration, reread keys on launch and stop retaining completed turns.
 - Keep the settings screen usable while editing an incomplete billing time.
+- Refresh only affected budget rows during active use, send smaller login labels to visible tabs and batch large history imports. Existing settings, menus and databases stay compatible.

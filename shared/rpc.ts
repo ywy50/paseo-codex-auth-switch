@@ -31,11 +31,12 @@ export const choose = defineRpc({
 });
 export const picker = defineSubscription({
   name: "codex-auth.picker",
-  input: z.object({ agentId: z.string() }),
+  input: z.object({ agentId: z.string(), labelOnly: z.boolean().optional() }),
   event: z.object({
     selected: mode,
     keys: keyFiles.output,
     invalid: z.boolean(),
+    single: z.boolean().optional(),
   }),
 });
 export type PickerState = z.infer<typeof picker.event>;

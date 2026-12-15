@@ -38,20 +38,60 @@ const ledgerSchema = z.object({
   ),
 });
 type Ledger = z.infer<typeof ledgerSchema>;
+// Validate large histories in bounded batches instead of holding a second
+// copy of the entire array. On malformed input use the full schema so error
+// paths and the order of validation issues are identical to a small import.
+function parseLegacy(raw: unknown): Ledger {
+  if (
+    raw &&
+    typeof raw === "object" &&
+    "samples" in raw &&
+    Array.isArray(raw.samples) &&
+    raw.samples.length > 1024
+  ) {
+    const samples = raw.samples;
+    for (let i = 0; i < samples.length; i += 1024) {
+      const batch = ledgerSchema.shape.samples.safeParse(
+        samples.slice(i, i + 1024)
+      );
+      if (!batch.success) return ledgerSchema.parse(raw);
+    }
+    return { ...ledgerSchema.parse({ ...raw, samples: [] }), samples };
+  }
+  return ledgerSchema.parse(raw);
+}
 const money = (value: number) => Math.round(value * 1e9) / 1e9;
+// A fresh unpriced turn only changes counts and the earliest timestamp.
+// Paid turns and replacements use SQL to preserve SQLite's exact summation.
+type Unpriced = { first: number; last: number; count: number };
+type Dashboard = {
+  positions: Map<string, number>;
+  dirty: Map<string, Unpriced | null>;
+};
 type Binding = z.infer<typeof bindingSchema>;
 const schema = `
 CREATE TABLE epochs(epoch TEXT PRIMARY KEY, keyId TEXT, lastTotal REAL);
 CREATE TABLE bindings(agentId TEXT PRIMARY KEY, epoch TEXT REFERENCES epochs);
 CREATE TABLE samples(id INTEGER PRIMARY KEY,eventId TEXT UNIQUE, agentId TEXT, keyId TEXT, at INTEGER, cost REAL, counted INTEGER);
+CREATE TABLE adjustments(id INTEGER PRIMARY KEY,keyId TEXT, at INTEGER, delta REAL);
+CREATE TABLE resets(keyId TEXT PRIMARY KEY, at INTEGER, sampleId INTEGER, adjustmentId INTEGER);
+PRAGMA user_version=1;`;
+// Build secondary indexes once after bulk import. The unique event index
+// remains active throughout to preserve the original upsert semantics.
+const indexes = `
 CREATE INDEX samples_key ON samples(keyId,at,cost);
 CREATE INDEX samples_agent ON samples(agentId,at) WHERE cost IS NOT NULL;
 CREATE INDEX samples_time ON samples(at);
-CREATE TABLE adjustments(id INTEGER PRIMARY KEY,keyId TEXT, at INTEGER, delta REAL);
-CREATE INDEX adjustments_key ON adjustments(keyId,at);
-CREATE TABLE resets(keyId TEXT PRIMARY KEY, at INTEGER, sampleId INTEGER, adjustmentId INTEGER);
-PRAGMA user_version=1;`;
+CREATE INDEX adjustments_key ON adjustments(keyId,at);`;
 
+function insertSQL(count: number) {
+  return (
+    "INSERT INTO samples(eventId,agentId,keyId,at,cost,counted) VALUES" +
+    Array(count).fill("(?,?,?,?,?,?)").join(",") +
+    " ON CONFLICT(eventId) DO UPDATE SET at=excluded.at,cost=excluded.cost,counted=excluded.counted"
+  );
+}
+const singleInsert = insertSQL(1);
 export class SpendingLedger {
   private db?: DatabaseSync;
   private statements = new Map<string, StatementSync>();
@@ -60,6 +100,7 @@ export class SpendingLedger {
     from: number;
     until: number;
     result: SpendingState;
+    dashboard?: Dashboard;
   };
   constructor(
     private dir: string,
@@ -86,7 +127,7 @@ export class SpendingLedger {
       if (version === 0) {
         let legacy: Ledger | undefined;
         try {
-          legacy = ledgerSchema.parse(
+          legacy = parseLegacy(
             JSON.parse(readFileSync(join(this.dir, "spending.json"), "utf8"))
           );
         } catch (e) {
@@ -95,6 +136,7 @@ export class SpendingLedger {
         this.transaction(() => {
           db.exec(schema);
           if (legacy) this.import(legacy);
+          db.exec(indexes);
         });
       } else if (version !== 1)
         throw Error("Unsupported spending database version");
@@ -120,7 +162,7 @@ export class SpendingLedger {
     for (const b of Object.values(data.epochs)) this.putEpoch(b);
     for (const [agent, b] of Object.entries(data.bindings))
       this.putBinding(agent, b);
-    for (const s of data.samples) this.insert(s);
+    this.importSamples(data.samples);
     for (const c of data.corrections) this.adjust(c.keyId, c.at, c.delta);
     for (const [key, r] of Object.entries(data.resets))
       this.stmt("INSERT INTO resets VALUES(?,?,?,?)").run(
@@ -176,10 +218,55 @@ export class SpendingLedger {
     else this.stmt("DELETE FROM bindings WHERE agentId=?").run(agent);
   }
   private insert(s: Ledger["samples"][number]) {
-    this.stmt(
-      `INSERT INTO samples(eventId,agentId,keyId,at,cost,counted) VALUES(?,?,?,?,?,?) ON CONFLICT(eventId)
-     DO UPDATE SET at=excluded.at,cost=excluded.cost,counted=excluded.counted`
-    ).run(s.eventId, s.agentId, s.keyId, s.at, s.costUsd, Number(s.hasCounter));
+    this.stmt(singleInsert).run(
+      s.eventId,
+      s.agentId,
+      s.keyId,
+      s.at,
+      s.costUsd,
+      Number(s.hasCounter)
+    );
+  }
+  private importSamples(samples: Ledger["samples"]) {
+    const batchSize = 128;
+    let i = 0;
+    if (samples.length >= batchSize) {
+      const statement = this.open().prepare(insertSQL(batchSize));
+      const values: (string | number | null)[] = new Array(batchSize * 6);
+      while (i + batchSize <= samples.length) {
+        for (let n = 0; n < values.length; ) {
+          const s = samples[i++];
+          values[n++] = s.eventId;
+          values[n++] = s.agentId;
+          values[n++] = s.keyId;
+          values[n++] = s.at;
+          values[n++] = s.costUsd;
+          values[n++] = Number(s.hasCounter);
+        }
+        statement.run(...values);
+      }
+    }
+    for (; i < samples.length; i++) this.insert(samples[i]);
+  }
+  private sampleChanged(key: string, unpricedAt?: number) {
+    const dashboard = this.cache?.dashboard;
+    if (!dashboard) return this.invalidate();
+    if (dashboard.positions.has(key)) {
+      const previous = dashboard.dirty.get(key);
+      if (unpricedAt === undefined) dashboard.dirty.set(key, null);
+      else if (previous === undefined) {
+        dashboard.dirty.set(key, {
+          first: unpricedAt,
+          last: unpricedAt,
+          count: 1,
+        });
+      } else if (previous) {
+        previous.first = Math.min(previous.first, unpricedAt);
+        previous.last = Math.max(previous.last, unpricedAt);
+        previous.count++;
+      }
+    }
+    this.changed();
   }
   private invalidate() {
     this.cache = undefined;
@@ -218,7 +305,10 @@ export class SpendingLedger {
       }
       this.insert({ eventId, agentId, keyId, at, costUsd, hasCounter });
     });
-    this.invalidate();
+    this.sampleChanged(
+      keyId,
+      !existing && !hasCounter && Number.isSafeInteger(at) ? at : undefined
+    );
   }
   async reset(keyId: string) {
     this.stmt(
@@ -243,13 +333,14 @@ export class SpendingLedger {
     );
     this.invalidate();
   }
-  private row(key: KeyFile, now: number) {
+  private row(
+    key: KeyFile,
+    now: number,
+    window?: { start: number; end: number }
+  ) {
     const reset = this.stmt("SELECT * FROM resets WHERE keyId=?").get(key.id);
-    const { start, end } = cycleWindow(
-      now,
-      key.budget,
-      reset?.at as number | undefined
-    );
+    const { start, end } =
+      window ?? cycleWindow(now, key.budget, reset?.at as number | undefined);
     const after =
       reset && Number(reset.at) >= start ? Number(reset.sampleId) : 0;
     const stats = this.stmt(
@@ -318,8 +409,47 @@ export class SpendingLedger {
       cached.signature === signature &&
       now >= cached.from &&
       now < cached.until
-    )
+    ) {
+      const dashboard = cached.dashboard;
+      if (dashboard?.dirty.size) {
+        // Never mutate a result already handed to an RPC. Copy the row
+        // references once per batch, leaving unchanged rows shared.
+        const rows = cached.result.keys.slice();
+        let future = false;
+        for (const [id, delta] of dashboard.dirty) {
+          const index = dashboard.positions.get(id)!;
+          const prior = rows[index];
+          const start = Date.parse(prior.cycleStartsAt);
+          if (
+            delta &&
+            delta.first >= start &&
+            delta.last <= now &&
+            delta.last <= 8640000000000000
+          ) {
+            rows[index] = {
+              ...prior,
+              missingSamples: prior.missingSamples + delta.count,
+              firstTrackedAt:
+                prior.firstTrackedAt === null ||
+                delta.first < Date.parse(prior.firstTrackedAt)
+                  ? new Date(delta.first).toISOString()
+                  : prior.firstTrackedAt,
+            };
+          } else {
+            rows[index] = this.row(keys[index], now, {
+              start,
+              end: Date.parse(prior.resetsAt),
+            });
+            future = true;
+          }
+        }
+        if (future) cached.until = Math.min(cached.until, this.nextSample(now));
+        cached.result = { ...cached.result, keys: rows };
+        cached.from = now;
+        dashboard.dirty.clear();
+      }
       return { ...cached.result, updatedAt: new Date(now).toISOString() };
+    }
     const sessions: Record<string, number> = {};
     if (includeSessions)
       for (const s of this.stmt(
@@ -332,13 +462,22 @@ export class SpendingLedger {
       keys: rows,
       sessions,
     };
-    const future = this.stmt(
-      "SELECT min(at) AS at FROM samples WHERE at>?"
-    ).get(now);
-    let until = Number(future?.at ?? Infinity);
+    let until = this.nextSample(now);
     for (const row of rows) until = Math.min(until, Date.parse(row.resetsAt));
-    this.cache = { signature, from: now, until, result };
+    const dashboard = includeSessions
+      ? undefined
+      : {
+          positions: new Map(keys.map((key, index) => [key.id, index])),
+          dirty: new Map<string, Unpriced | null>(),
+        };
+    this.cache = { signature, from: now, until, result, dashboard };
     return result;
+  }
+  private nextSample(now: number) {
+    return Number(
+      this.stmt("SELECT min(at) AS at FROM samples WHERE at>?").get(now)?.at ??
+        Infinity
+    );
   }
   session(agent: string) {
     const row = this.stmt(

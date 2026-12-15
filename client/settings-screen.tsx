@@ -61,7 +61,13 @@ function ZonePicker({ value, select, colors }: { value: string; select: (zone: s
   if (query) {
     try { zones.add(new Intl.DateTimeFormat("en", { timeZone: query }).resolvedOptions().timeZone); } catch { /* Partial search. */ }
   }
-  return  [...zones].filter(zone => zone.toLowerCase().replaceAll("_", " ").includes(query.toLowerCase().replaceAll("_", " "))).slice(0, 8);
+  const needle = query.toLowerCase().replaceAll("_", " ");
+  const matches:string[]=[];
+  for(const zone of zones){
+    if(!needle || zone.toLowerCase().replaceAll("_", " ").includes(needle))matches.push(zone);
+    if(matches.length===8)break;
+  }
+  return matches;
   },[local,open,value,search]);
   const label = { color: colors.foreground, fontSize: 13 };
   const border = { borderWidth: 1, borderColor: colors.border, borderRadius: 6 };

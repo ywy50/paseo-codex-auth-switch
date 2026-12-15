@@ -106,10 +106,11 @@ paseo plugin reload codex-auth
 paseo plugin ls codex-auth
 ```
 
-To measure a synthetic 50,000-turn history without opening your own data, run the [performance benchmark](docs/performance.md).
+Measure a synthetic 50,000-turn history without opening your own data. The [performance review](docs/performance.md) includes the baseline comparison and memory measurements.
 
 ```bash
 npm run bench
+npm run bench:active
 ```
 
 ### Recreate the previews

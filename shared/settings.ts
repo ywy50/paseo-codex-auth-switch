@@ -13,6 +13,9 @@ export const keyPath = z
     (value) => /^(?:~[\\/]|\/|[A-Za-z]:[\\/]|\\\\)/.test(value),
     "Use an absolute path or a path starting with ~/ on the daemon machine.",
   );
+// The same configured zones are validated on every settings edit. Keep
+// successful lookups only, with a fixed cap for long-lived clients.
+const validZones=new Set<string>();
 export const budgetSchema = z.object({
   allowanceUsd: z.number().finite().nonnegative().nullable().default(null),
   billingDay: z.number().int().min(1).max(31).default(1),
@@ -23,7 +26,10 @@ export const budgetSchema = z.object({
     .min(1)
     .refine((value) => {
       try {
+        if (validZones.has(value)) return true;
         new Intl.DateTimeFormat("en-US", { timeZone: value });
+        if (validZones.size >= 64) validZones.clear();
+        validZones.add(value);
         return true;
       } catch {
         return false;

@@ -24,10 +24,11 @@
   "license": "MIT",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test test.mjs test-client.mjs test-spending.mjs test-release.mjs test-docs.mjs",
+    "test": "node --import tsx --test test.mjs test-client.mjs test-spending.mjs test-release.mjs test-docs.mjs test-active.mjs",
     "test:codex": "node --import tsx --test test-codex.mjs",
     "screenshots": "node tools/screenshots.mjs",
-    "bench": "node --expose-gc --import tsx tools/bench.mjs"
+    "bench": "node --expose-gc --import tsx tools/bench.mjs",
+    "bench:active": "node --expose-gc --import tsx tools/bench-active.mjs"
   },
   "files": [
     "paseo-plugin.json",

@@ -11,12 +11,6 @@ import { ComposerPill, ScrollView } from "@getpaseo/plugin/client/ui";
 import { choose, picker, type PickerState } from "../shared/rpc";
 import { label, options } from "./controls";
 
-function usePicker(agentId: string) {
-  const [data, set] = useState<PickerState>();
-  const sub = useSubscription(picker, { agentId }, set);
-  return { data, failed: sub.status === "error" || sub.status === "closed" };
-}
-
 export function AuthPill(props: PluginComposerPillItemProps) {
   const codex = useAgent(props.agentId, (a) => a.provider === "codex");
   const [attempt, retry] = useState(0);
@@ -33,14 +27,16 @@ function VisiblePill({
   openPopover,
   retry,
 }: PluginComposerPillItemProps & { retry: () => void }) {
-  const { data, failed } = usePicker(agentId);
+  const [caption, setCaption] = useState("Codex: loading…");
+  const sub = useSubscription(picker, { agentId, labelOnly: true }, (data) =>
+    setCaption(label(data))
+  );
+  const failed = sub.status === "error" || sub.status === "closed";
   return (
     <ComposerPill
       icon="KeyRound"
       title="Codex authentication"
-      label={
-        failed ? "Codex: reconnect" : data ? label(data) : "Codex: loading…"
-      }
+      label={failed ? "Codex: reconnect" : caption}
       onPress={
         failed
           ? retry
@@ -56,7 +52,9 @@ function Menu({
   agentId,
 }: PluginPopoverProps & { agentId: string }) {
   const status = useAgent(agentId, (a) => a.status);
-  const { data, failed } = usePicker(agentId);
+  const [data, set] = useState<PickerState>();
+  const sub = useSubscription(picker, { agentId }, set);
+  const failed = sub.status === "error" || sub.status === "closed";
   const select = useRpc(choose);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");

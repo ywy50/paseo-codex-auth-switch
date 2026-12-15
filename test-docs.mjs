@@ -48,6 +48,7 @@ test("local documentation links resolve and shell examples parse", () => {
     "OVERVIEW.md",
     "CHANGELOG.md",
     "docs/releasing.md",
+    "docs/performance.md",
     ...guides,
   ]) {
     const source = read(file);
