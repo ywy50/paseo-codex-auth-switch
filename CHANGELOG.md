@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
 ### Added
 
 - Switch an idle Codex conversation between the normal ChatGPT login and named OpenAI API keys.
@@ -16,7 +18,7 @@
 - Reuse unchanged home links and configuration, reread keys on launch and stop retaining completed turns.
 - Keep the settings screen usable while editing an incomplete billing time.
 - Refresh only affected budget rows during active use, send smaller login labels to visible tabs and batch large history imports. Existing settings, menus and databases stay compatible.
-- Update priced turns without rescanning normal history, refresh only the corrected or reset key and reuse repeated session totals. [Benchmark results](docs/performance.md) include CPU and memory measurements.
+- Update priced turns without rescanning normal history, refresh only the corrected or reset key and reuse repeated session totals. The performance review includes CPU and memory measurements.
 - Reduce memory use during large imports and reuse monthly schedules across keys.
 - Test a clean Git archive on a disposable Paseo daemon before tagging and in both CI workflows. Document recovery for failed source installations.
 

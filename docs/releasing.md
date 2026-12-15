@@ -2,7 +2,7 @@
 
 ## Prepare the version
 
-Use Node.js 24. The package and both lockfile entries already specify 0.1.0. Keep this version for the first release and skip the increment command below. For later releases choose patch for fixes, minor for compatible features and major for breaking settings or session changes. To increment the patch and both lockfile versions without tagging, run this from the checkout.
+Use Node.js 24. Use the version in package.json. Choose patch for fixes, minor for compatible features and major for breaking settings or session changes. To increment the patch and both lockfile versions without tagging, run this from the checkout.
 
 ```bash
 npm version patch --no-git-tag-version
@@ -10,7 +10,7 @@ npm version patch --no-git-tag-version
 
 Move the relevant **Unreleased** entries in [CHANGELOG.md](../CHANGELOG.md) into a dated heading such as `## [0.1.0] - 2026-12-15` using the actual release date. Keep **Unreleased**. The dated section becomes the release notes.
 
-For the first public release, review the repository history for private information before changing visibility. Update the README quick start with the Git install command pinned to the release tag. Keep the local checkout instructions as an alternative. Remove the first-release notice once the release is available.
+For the first public release, review the repository history for private information before changing visibility. Update the README quick start with the Git install command pinned to the release tag. Keep the local checkout instructions as an alternative. Update the archive filenames in the README for each release.
 
 Review the Paseo minimum in the manifest, README and overview. Refresh and inspect [the previews](../README.md#recreate-the-previews) after UI changes. Check both the app and daemon before claiming live switching support.
 
@@ -48,7 +48,7 @@ Record the SHA printed by the check. Require `codex-auth` to reach `running` wit
 
 ## Tag the verified commit
 
-Push the tested release commit to main through the normal review process. Wait for Checks to pass. Fetch the published commit and confirm its SHA matches the reviewed checkout before creating an annotated tag.
+Push the tested release commit to main through the normal review process. Wait for Checks to pass unless the owner has approved the manual procedure below. Fetch the published commit and confirm its SHA matches the reviewed checkout before creating an annotated tag.
 
 ```bash
 git fetch origin
@@ -64,7 +64,7 @@ git tag -a "v$version" origin/main -m "Codex Auth Switch $version" &&
 git push origin "v$version"
 ```
 
-Check the tag-triggered workflow.
+For an automated release, check the tag-triggered workflow.
 
 ```bash
 gh run list --workflow release.yml
@@ -72,11 +72,32 @@ gh run list --workflow release.yml
 
 The read-only job checks main ancestry, package and lockfile versions, release notes, typechecking, tests and a clean installation. The publish job archives the tagged source, writes SHA-256 checksums and publishes a GitHub release. Provenance attestation runs only for public repositories. There is no npm publication.
 
+## Manual release when Actions is unavailable
+
+If the owner approves manual publication, run the same checks locally, including the clean installation check on the exact commit. Verify main and the annotated tag point to that SHA. Keep the repository visibility unchanged. Do not run a competing automated release for the same tag.
+
+Build the source and checksum from the tagged commit using the same archive prefix and gzip options as the release workflow.
+
+```bash
+set -o pipefail
+tag="v$(node -p 'require("./package.json").version')" &&
+commit=$(git rev-parse "$tag^{commit}") &&
+test "$commit" = "$(git rev-parse HEAD)" &&
+test "$commit" = "$(git rev-parse origin/main)" &&
+node tools/release.mjs "$tag" dist/release-notes.md &&
+package="paseo-codex-auth-switch-$tag" &&
+(git archive --format=tar --prefix="$package/" "$commit" | gzip -n > "dist/$package.tar.gz") &&
+(cd dist && sha256sum "$package.tar.gz" > "$package.tar.gz.sha256")
+```
+
+Create a draft GitHub release for the existing tag. Use the generated notes, explain that local verification replaced Actions and attach both files. Download the draft assets and verify the checksum, archive contents and clean installation before publishing. A manual release has no Actions provenance attestation.
+
 ## Verify the archive
 
 From the reviewed checkout, resolve the annotated tag to its commit and download both release assets into a fresh directory. Keep this shell open for the steps below.
 
 ```bash
+set -o pipefail
 tag="v$(node -p 'require("./package.json").version')" &&
 commit=$(git rev-parse "$tag^{commit}") &&
 repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) &&
@@ -86,7 +107,7 @@ cd "$archive" &&
 printf '%s %s\n' "$tag" "$commit"
 ```
 
-For a release built from a public repository, verify the workflow provenance.
+For a release built by Actions from a public repository, verify the workflow provenance.
 
 ```bash
 gh attestation verify "paseo-codex-auth-switch-$tag.tar.gz" --repo "$repo" --source-ref "refs/tags/$tag" --source-digest "$commit"

@@ -2,7 +2,7 @@
 
 ## Quick start
 
-Use Paseo 0.21.0 or newer, the built-in Codex provider and a Unix daemon host with symlinks. Enable **Settings → Plugins → Enable plugins**. From the checkout or extracted release directory on the daemon host, check the normal login, install the plugin and confirm it shows **running**.
+Use Paseo 0.21.0 or newer, the built-in Codex provider and a Unix daemon host with symlinks. Enable **Settings → Plugins → Enable plugins**. From the checkout or [extracted release directory](README.md#release-archives) on the daemon host, check the normal login, install the plugin and confirm it shows **running**.
 
 ```bash
 codex login status
@@ -137,9 +137,19 @@ npm run screenshots
 
 Inspect `assets/` and `dist/preview/spending-compact.png`. A preview cannot verify a live model request.
 
+## Release archives
+
+For v0.1.0, download the source archive and its SHA-256 checksum from GitHub Releases. In the download directory, verify the archive and extract it before following the quick start. Keep the extracted folder in a permanent location on the daemon host.
+
+```bash
+sha256sum -c paseo-codex-auth-switch-v0.1.0.tar.gz.sha256 &&
+tar -xzf paseo-codex-auth-switch-v0.1.0.tar.gz &&
+cd paseo-codex-auth-switch-v0.1.0
+```
+
 ## Releasing
 
-Use a checkout while the first release is in preparation. The [release procedure](docs/releasing.md) covers version tags, archive verification and registry submission. See the [changelog](CHANGELOG.md) for changes.
+The [release procedure](docs/releasing.md) covers version tags, archive verification and registry submission. See the [changelog](CHANGELOG.md) for changes.
 
 ## Layout
 
