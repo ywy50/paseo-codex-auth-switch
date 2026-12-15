@@ -43,7 +43,7 @@ These previews render the plugin's menu and settings with a simulated Paseo host
 
 | Symptom or task | Guide |
 | --- | --- |
-| Installation failed or the plugin ID is already configured | [Check the existing installation](docs/cookbook/switching.md) |
+| Git or archive installation fails, a type dependency is missing, or the plugin ID is taken | [Diagnose a clean installation failure](docs/cookbook/source-install.md) |
 | The picker is missing or switching fails | [Restore the picker and recover a session](docs/cookbook/switching.md) |
 | The host uses the wrong login, a key was removed or a request fails | [Check credentials](docs/cookbook/credentials.md) |
 | Costs are missing or the remaining allowance looks wrong | [Reconcile spending](docs/cookbook/spending.md) |
@@ -92,6 +92,12 @@ Use Node.js 24. Paseo supplies the runtime SDK. To run the checks locally, insta
 npm ci --ignore-scripts
 npm run typecheck
 npm test
+```
+
+Before tagging, [test the committed source without development dependencies](docs/releasing.md#clean-installation-check). This runs a separate daemon on a private socket and checks the extracted Git archive.
+
+```bash
+npm run check:install
 ```
 
 With Codex on PATH, check API login detection, file permissions and shared session paths using a temporary home and a synthetic key. This sends no prompt.

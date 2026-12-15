@@ -14,7 +14,7 @@ For the first public release, review the repository history for private informat
 
 Review the Paseo minimum in the manifest, README and overview. Refresh and inspect [the previews](../README.md#recreate-the-previews) after UI changes. Check both the app and daemon before claiming live switching support.
 
-## Verify and tag
+## Validate the candidate
 
 Run the CI checks, then exercise the local Codex app server and validate the notes before publishing.
 
@@ -26,27 +26,27 @@ npm run test:codex
 node tools/release.mjs "v$(node -p 'require("./package.json").version')" dist/release-notes.md
 ```
 
-Review the notes and commit the release changes locally. Before tagging, test a clean export of that commit on an isolated daemon with plugins enabled. Run the typecheck above first. Use a fresh daemon home because even a failed installation can reserve the plugin ID. A development checkout can hide imports that fail on a source-only installation.
+Review the notes and commit the candidate before testing the artifact.
+
+## Clean installation check
+
+**Do not tag or submit a commit that fails this check.** Use Bash, Git, tar, Node.js 24 and the Paseo CLI. Run from the checkout root. The check typechecks the checkout and installs a clean Git archive of `HEAD` into a fresh temporary home. It uses a private Unix socket with relay disabled, verifies the plugin status and local database, then stops only its own test process.
 
 ```bash
-candidate=$(mktemp -d) &&
-git archive HEAD | tar -xf - -C "$candidate" &&
-test ! -e "$candidate/node_modules"
+npm run check:install
 ```
 
-Check the test daemon home and plugin switch before installing. Run these commands only in the shell targeting that test daemon.
+If the CLI on PATH points to the desktop launcher or a different version, use the same CLI as CI in a separate directory. Its dependencies stay outside the test archive.
 
 ```bash
-paseo daemon status --json
+cli_dir=$(mktemp -d) &&
+npm install --prefix "$cli_dir" --ignore-scripts --no-save --no-audit --no-fund @getpaseo/cli@0.21.0 &&
+PASEO_CLI="$cli_dir/node_modules/.bin/paseo" npm run check:install
 ```
 
-Install the clean export and confirm the plugin reaches the running state.
+Record the SHA printed by the check. Require `codex-auth` to reach `running` without errors. A working development checkout can mask unresolved type imports. If installation fails, follow [the source installation runbook](cookbook/source-install.md), commit the fix and retest. Both Checks and the read-only Release job repeat this installation on the checked-out commit.
 
-```bash
-paseo plugin install "$candidate"
-paseo plugin ls codex-auth
-paseo plugin logs codex-auth
-```
+## Tag the verified commit
 
 Push the tested release commit to main through the normal review process. Wait for Checks to pass. Fetch the published commit and confirm its SHA matches the reviewed checkout before creating an annotated tag.
 
@@ -70,7 +70,7 @@ Check the tag-triggered workflow.
 gh run list --workflow release.yml
 ```
 
-The read-only job checks main ancestry, package and lockfile versions, release notes, typechecking and tests. The publish job archives the tagged source, writes SHA-256 checksums and publishes a GitHub release. Provenance attestation runs only for public repositories. There is no npm publication.
+The read-only job checks main ancestry, package and lockfile versions, release notes, typechecking, tests and a clean installation. The publish job archives the tagged source, writes SHA-256 checksums and publishes a GitHub release. Provenance attestation runs only for public repositories. There is no npm publication.
 
 ## Verify the archive
 

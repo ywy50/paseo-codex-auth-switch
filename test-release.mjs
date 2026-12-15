@@ -74,15 +74,15 @@ test("release sections require a real date and can only appear once", () => {
 test("source installs only import host libraries, including type-only imports", async () => {
   const { readFileSync, readdirSync } = await import("node:fs");
   const { preProcessFile } = await import("typescript");
-  const allowed = new Set([
-    "@getpaseo/plugin",
-    "@getpaseo/plugin/server",
+  const shared = new Set(["@getpaseo/plugin", "zod"]);
+  const server = new Set([...shared, "@getpaseo/plugin/server"]);
+  const client = new Set([
+    ...shared,
     "@getpaseo/plugin/client",
     "@getpaseo/plugin/client/ui",
     "@tanstack/react-query",
     "react",
     "react-native",
-    "zod",
   ]);
   const files = ["index.server.ts", "index.client.tsx"];
   for (const dir of ["server", "shared", "client"]) {
@@ -91,10 +91,38 @@ test("source installs only import host libraries, including type-only imports", 
     }
   }
   for (const file of files) {
+    const allowed = file.startsWith("shared/")
+      ? shared
+      : file.startsWith("server/") || file === "index.server.ts"
+        ? server
+        : client;
     const source = readFileSync(file, "utf8");
-    for (const { fileName } of preProcessFile(source, true, true).importedFiles) {
-      if (fileName.startsWith(".") || fileName.startsWith("node:")) continue;
+    for (const { fileName } of preProcessFile(source, true, true)
+      .importedFiles) {
+      if (fileName.startsWith(".")) continue;
+      if (allowed === server && fileName.startsWith("node:")) continue;
       assert.ok(allowed.has(fileName), file + " imports " + fileName);
     }
+  }
+});
+
+test("both workflows install the clean archive before publication", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  const read = (path) => readFileSync(path, "utf8");
+  const minimum = JSON.parse(
+    read("paseo-plugin.json")
+  ).requirements.paseo.slice(2);
+  const check = spawnSync("bash", ["-n", "tools/check-install.sh"]);
+  assert.equal(check.status, 0, check.stderr?.toString());
+  for (const name of ["checks", "release"]) {
+    const workflow = read(".github/workflows/" + name + ".yml");
+    const [verify, publish] = workflow.split("\n  publish:");
+    assert.ok(verify.includes("@getpaseo/cli@" + minimum), name);
+    assert.match(
+      verify,
+      /npm run typecheck[\s\S]*npm test[\s\S]*bash tools\/check-install\.sh/
+    );
+    if (name === "release") assert.match(publish, /needs: verify/);
   }
 });

@@ -20,7 +20,7 @@ If disabled, enable plugins in host settings and enable Codex Auth Switch. If lo
 paseo plugin logs codex-auth
 ```
 
-A failed install can leave `codex-auth` configured. If another install says the ID is taken, check **Source** and **Status** in the listing above. A running entry needs no second install. For a failed local installation, restore the corrected source at the same path. If the log mentions the type dependency `@getpaseo/client`, use the corrected release. Avoid removing the plugin just to retry, since removal deletes Paseo settings.
+If the error mentions an unresolved import, follow [Diagnose a clean installation failure](source-install.md). A failed install can leave `codex-auth` configured. If another install says the ID is taken, check **Source** and **Status** in the listing above. A running entry needs no second install. For a failed local installation, restore the corrected source at the same path. If the log mentions the type dependency `@getpaseo/client`, use the corrected release. Avoid removing the plugin just to retry, since removal deletes Paseo settings.
 
 After active turns finish, reload the corrected local plugin and check its status. A change to a launch hook can cause an agent to reopen before its next prompt. The daemon can stay running.
 

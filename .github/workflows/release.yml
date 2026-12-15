@@ -29,6 +29,10 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
+      - name: Install the Git archive on an isolated Paseo daemon
+        run: |
+          npm install --prefix "$RUNNER_TEMP/paseo-cli" --ignore-scripts --no-save --no-audit --no-fund @getpaseo/cli@0.21.0
+          PASEO_CLI="$RUNNER_TEMP/paseo-cli/node_modules/.bin/paseo" bash tools/check-install.sh
 
   # Packages the tagged tree with git archive, attests it and publishes the release. It installs
   # nothing: tools/release.mjs uses only Node's own modules.
