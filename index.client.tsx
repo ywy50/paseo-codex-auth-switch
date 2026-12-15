@@ -5,8 +5,7 @@ import type {
   PluginSidebarItemProps,
 } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import contributeControls from "./client/controls";
-import { RegularLoginIcon, SelectedRegularLoginIcon } from "./client/menu-icon";
+import { AuthPill } from "./client/picker";
 import { SettingsScreen } from "./client/settings-screen";
 import { SpendingScreen } from "./client/spending-screen";
 
@@ -20,8 +19,19 @@ export function Sidebar({ currentScreen, openScreen }: PluginSidebarItemProps) {
   );
 }
 
-export function CodexApiScreen(props: PluginScreenProps) {
-  return <SpendingScreen {...props}>{(usageForKey, heading) => <SettingsScreen heading={heading} {...props} embedded usageForKey={usageForKey} />}</SpendingScreen>;
+export function CodexApiScreen(props: Omit<PluginScreenProps, "openScreen">) {
+  return (
+    <SpendingScreen {...props}>
+      {(usageForKey, heading) => (
+        <SettingsScreen
+          heading={heading}
+          {...props}
+          embedded
+          usageForKey={usageForKey}
+        />
+      )}
+    </SpendingScreen>
+  );
 }
 
 export default function contribute(client: PluginClientContext) {
@@ -41,7 +51,11 @@ export default function contribute(client: PluginClientContext) {
     title: "Codex API keys",
     Component: Sidebar,
   });
-  const stopControls = contributeControls(client, { checked: SelectedRegularLoginIcon, unchecked: RegularLoginIcon });
+  const stopControls = client.addComposerPillItem({
+    id: "authentication",
+    title: "Codex authentication",
+    Component: AuthPill,
+  });
   return () => {
     stopControls();
     stopSidebar();

@@ -65,8 +65,11 @@ test("cost deltas are deduplicated, grouped across sessions, and retained across
     const restarted = new SpendingLedger(dir, () => clock.now);
     await restarted.observe("a", "t3", 1);
     assert.deepEqual(await restarted.summary(config()), report);
-    assert.equal((await stat(join(dir, "spending.json"))).mode & 0o777, 0o600);
-    const disk = await readFile(join(dir, "spending.json"), "utf8");
+    assert.equal(
+      (await stat(join(dir, "spending.sqlite"))).mode & 0o777,
+      0o600
+    );
+    const disk = await readFile(join(dir, "spending.sqlite"), "latin1");
     assert.ok(!disk.includes("~/personal") && !disk.includes("API_KEY"));
   }));
 test("resumed counters establish a baseline, counter drops and missing results remain explicit, zero crash totals do not inflate spend", () =>
@@ -138,7 +141,7 @@ test("monthly boundaries clamp short months and respect local midnight across DS
   });
   assert.equal(
     window("2028-02-29T12:00:00Z", 31).start,
-    "2028-02-29T00:00:00.000Z",
+    "2028-02-29T00:00:00.000Z"
   );
   assert.deepEqual(window("2026-03-10T12:00:00Z", 1, "America/New_York"), {
     start: "2026-03-01T05:00:00.000Z",
@@ -146,11 +149,11 @@ test("monthly boundaries clamp short months and respect local midnight across DS
   });
   assert.equal(
     window("2027-01-01T00:00:00Z", 8).start,
-    "2026-12-08T00:00:00.000Z",
+    "2026-12-08T00:00:00.000Z"
   );
   assert.equal(
     window("2026-12-07T16:00:00Z", 8, "Asia/Singapore").start,
-    "2026-12-07T16:00:00.000Z",
+    "2026-12-07T16:00:00.000Z"
   );
 });
 test("legacy settings migrate with budgets disabled and cycle fields validate", () => {
@@ -173,7 +176,7 @@ test("legacy settings migrate with budgets disabled and cycle fields validate", 
       preferences.schema.safeParse({
         keyFiles: [{ id: "x", name: "X", path: "~/x", budget: bad }],
       }).success,
-      false,
+      false
     );
 });
 test("the stream observer records terminal costs once, preserves epoch attribution, and unsubscribes", () =>
@@ -191,7 +194,7 @@ test("the stream observer records terminal costs once, preserves epoch attributi
                 () => {
                   closed++;
                 },
-                { ready: Promise.resolve() },
+                { ready: Promise.resolve() }
               );
             },
           },
@@ -233,7 +236,7 @@ test("the stream observer records terminal costs once, preserves epoch attributi
   }));
 test("corrupted spend state is reported rather than silently resetting totals", () =>
   fixture(async (_ledger, clock, dir) => {
-    await writeFile(join(dir, "spending.json"), "not json");
+    await writeFile(join(dir, "spending.sqlite"), "not json");
     const damaged = new SpendingLedger(dir, () => clock.now);
     await assert.rejects(damaged.summary(config()));
   }));
@@ -271,3 +274,86 @@ test("setting cycle spend replaces the total and subsequent turns add to it", as
     assert.equal((await ledger.summary(keys)).keys[0].lifetimeUsd, 5);
   });
 });
+
+test("legacy JSON import is transactional, preserves resets and is not replayed", () =>
+  fixture(async (ledger, clock, dir) => {
+    const path = join(dir, "spending.json");
+    const entry = { keyId: "personal", epoch: "old", lastTotal: 4 };
+    const data = {
+      version: 1,
+      bindings: { a: entry },
+      epochs: { old: entry },
+      samples: [
+        {
+          eventId: "old:a",
+          agentId: "a",
+          keyId: "personal",
+          at: clock.now,
+          costUsd: 4,
+          hasCounter: true,
+        },
+        {
+          eventId: "old:b",
+          agentId: "a",
+          keyId: "personal",
+          at: clock.now,
+          costUsd: null,
+          hasCounter: false,
+        },
+      ],
+      corrections: [{ keyId: "personal", at: clock.now, delta: 1 }],
+      resets: { personal: { at: clock.now, after: 1, correctionCount: 1 } },
+    };
+    await writeFile(path, "invalid");
+    await assert.rejects(ledger.summary(config()));
+    await writeFile(path, JSON.stringify(data));
+    const first = row(await ledger.summary(config()));
+    assert.equal(first.lifetimeUsd, 5);
+    assert.equal(first.missingSamples, 1);
+    assert.equal(first.cycleUsd, 0);
+    await ledger.observe("a", "b", 6);
+    ledger.close();
+    assert.deepEqual(JSON.parse(await readFile(path, "utf8")), data);
+    const next = row(await ledger.summary(config()));
+    assert.equal(next.lifetimeUsd, 7);
+    assert.equal(next.cycleUsd, 2);
+    assert.equal(next.missingSamples, 0);
+    ledger.close();
+  }));
+
+test("cache invalidates on revision, future events, cost corrections and rollover", () =>
+  fixture(async (ledger, clock) => {
+    const keys = config();
+    await ledger.bind("a", "personal", true);
+    await ledger.observe("a", "one", 3, clock.now + 1000);
+    const report = (rev) => ledger.summary(keys, false, rev);
+    const first = await report("1");
+    assert.deepEqual(first.sessions, {});
+    assert.equal(row(first).cycleUsd, 0);
+    assert.equal((await report("1")).keys, first.keys);
+    clock.now = "2026-12-08T04:00:01Z";
+    assert.equal(row(await report("1")).cycleUsd, 3);
+    keys[0].budget.allowanceUsd = 50;
+    assert.equal(row(await report("2")).remainingUsd, 47);
+    await ledger.setCycleSpend(keys[0], 12);
+    assert.equal(row(await report("2")).remainingUsd, 38);
+    clock.now = "2027-01-07T16:00:00Z";
+    assert.equal(row(await report("2")).cycleUsd, 0);
+  }));
+
+test("duplicate events do not wake spending clients", () =>
+  fixture(async (_ledger, clock, dir) => {
+    let pushes = 0;
+    const ledger = new SpendingLedger(
+      dir,
+      () => clock.now,
+      () => pushes++
+    );
+    await ledger.bind("a", "personal", true);
+    await ledger.observe("a", "x", undefined);
+    await ledger.observe("a", "x", undefined);
+    await ledger.observe("a", "x", 2);
+    await ledger.observe("a", "x", 2);
+    assert.equal(pushes, 2);
+    ledger.close();
+  }));

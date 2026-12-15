@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
   readFile,
+  readlink,
   rename,
   symlink,
   unlink,
@@ -16,8 +17,13 @@ function agentHome(dir: string, agentId: string) {
 
 async function replace(path: string, contents: string) {
   const tmp = path + "." + randomUUID();
-  await writeFile(tmp, contents, { mode: 0o600, flag: "wx" });
-  await rename(tmp, path);
+  try {
+    await writeFile(tmp, contents, { mode: 0o600, flag: "wx" });
+    await rename(tmp, path);
+  } catch (error) {
+    await unlink(tmp).catch(() => {});
+    throw error;
+  }
 }
 
 export async function forget(dir: string, agentId: string) {
@@ -50,9 +56,18 @@ export async function apiEnvironment(
     if (name.endsWith("sessions"))
       await mkdir(target, { recursive: true, mode: 0o700 });
     const link = join(home, name);
+    const previous = await readlink(link).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (previous === target) continue;
     const temp = link + "." + randomUUID();
     await symlink(target, temp);
-    await rename(temp, link);
+    try {
+      await rename(temp, link);
+    } catch (error) {
+      await unlink(temp).catch(() => {});
+      throw error;
+    }
   }
   const config = await readFile(join(base, "config.toml"), "utf8").catch(
     (error) => {
@@ -62,10 +77,12 @@ export async function apiEnvironment(
   );
   // Never let the API home fall back to the system keyring.
   const local = config.replace(/^\s*cli_auth_credentials_store\s*=.*$/m, "");
-  await replace(
-    join(home, "config.toml"),
-    'cli_auth_credentials_store = "file"\n' + local
-  );
+  const path = join(home, "config.toml");
+  const desired = 'cli_auth_credentials_store = "file"\n' + local;
+  const old = await readFile(path, "utf8").catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (old !== desired) await replace(path, desired);
   await replace(
     join(home, "auth.json"),
     JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: key })

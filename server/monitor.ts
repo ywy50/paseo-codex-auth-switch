@@ -1,96 +1,110 @@
 import type { PaseoApi, PaseoAgentTimelineEvent } from "@getpaseo/client";
 import type { SpendingLedger } from "./spending";
 
+type Watch = { stop: () => void; ready: Promise<void> };
 export class SpendMonitor {
-  private watchers = new Map<string, Promise<() => void>>();
-  private turns = new Map<string, Promise<string | undefined>>();
+  private watchers = new Map<string, Watch>();
+  // Paseo runs one turn at a time per agent. Keep the latest fallback until
+  // its terminal usage arrives or the next turn starts.
+  private turns = new Map<
+    string,
+    { id: string; epoch: Promise<string | undefined> }
+  >();
   private stopped = false;
   private inFlight = new Set<Promise<void>>();
   constructor(private ledger: SpendingLedger) {}
   async noteTurn(agentId: string, turnId: string | null) {
-    if (turnId)
-      this.turns.set(
-        `${agentId}:${turnId}`,
-        this.ledger.binding(agentId).then((binding) => binding?.epoch),
-      );
+    if (this.stopped || !turnId || this.turns.get(agentId)?.id === turnId)
+      return;
+    const epoch = this.ledger.binding(agentId).then((b) => b?.epoch);
+    this.turns.set(agentId, { id: turnId, epoch });
+    await epoch;
   }
   async watch(paseo: PaseoApi, agentId: string) {
     if (this.stopped) return;
-    if (!this.watchers.has(agentId)) {
-      const setup = (async () => {
-        const stop = paseo.agents.ref(agentId).timeline.subscribe((message) => {
-          const task = this.receive(agentId, message);
-          this.inFlight.add(task);
-          void task
-            .catch(() =>
-              console.error(
-                "Codex spending observation failed; usage coverage may be incomplete.",
-              ),
-            )
-            .finally(() => this.inFlight.delete(task));
-        });
-        await stop.ready;
-        return stop;
-      })();
-      this.watchers.set(agentId, setup);
-      void setup.catch(() => {
-        this.watchers.delete(agentId);
-        console.error(
-          "Codex spending stream unavailable; usage coverage may be incomplete.",
-        );
+    const active = this.watchers.get(agentId);
+    if (active) return active.ready;
+    const watch: Watch = { stop: () => {}, ready: Promise.resolve() };
+    this.watchers.set(agentId, watch);
+    try {
+      const stop = paseo.agents.ref(agentId).timeline.subscribe((message) => {
+        if (this.watchers.get(agentId) !== watch) return;
+        const type = message.event.type;
+        if (
+          type !== "turn_started" &&
+          type !== "turn_completed" &&
+          type !== "turn_failed" &&
+          type !== "turn_canceled" &&
+          type !== "error" &&
+          type !== "subscription_restored"
+        )
+          return;
+        const task = this.receive(agentId, message);
+        this.inFlight.add(task);
+        void task
+          .catch(() => console.error("Codex spending observation failed."))
+          .finally(() => this.inFlight.delete(task));
       });
+      watch.stop = stop;
+      watch.ready = stop.ready;
+      await stop.ready;
+    } catch (error) {
+      if (this.watchers.get(agentId) === watch) {
+        this.watchers.delete(agentId);
+        watch.stop();
+        console.error("Codex spending stream unavailable.");
+      }
+      throw error;
     }
-    await this.watchers.get(agentId);
   }
   private async receive(agentId: string, message: PaseoAgentTimelineEvent) {
-    if (this.stopped) return;
     const event = message.event;
     if (event.type === "subscription_restored" || event.type === "error") {
+      if (event.type === "error") await this.close(agentId);
       const binding = await this.ledger.binding(agentId);
-      if (binding) await this.ledger.bind(agentId, binding.keyId);
-      if (event.type === "error") this.watchers.delete(agentId);
+      if (binding?.keyId) await this.ledger.bind(agentId, binding.keyId);
       return;
     }
-    if (event.type === "turn_started") {
-      await this.noteTurn(agentId, event.turnId ?? null);
-      return;
-    }
+    if (event.type === "turn_started")
+      return this.noteTurn(agentId, event.turnId ?? null);
     if (
       event.type !== "turn_completed" &&
       event.type !== "turn_failed" &&
       event.type !== "turn_canceled"
     )
       return;
-    if (!event.turnId) return;
-    const epoch = await this.turns.get(`${agentId}:${event.turnId}`);
+    const turn = this.turns.get(agentId);
+    if (!turn || turn.id !== event.turnId) return;
+    this.turns.delete(agentId);
+    const epoch = await turn.epoch;
     if (!epoch) return;
     const at =
       "timestamp" in message ? Date.parse(message.timestamp) : Date.now();
     await this.ledger.observe(
       agentId,
-      event.turnId,
+      turn.id,
       event.type === "turn_completed" ? event.usage?.totalCostUsd : undefined,
       Number.isFinite(at) ? at : Date.now(),
-      epoch,
+      epoch
     );
   }
   async missing(agentId: string, turnId: string | null) {
-    if (!turnId) return;
-    const epoch = await this.turns.get(`${agentId}:${turnId}`);
+    const turn = this.turns.get(agentId);
+    if (!turn || turn.id !== turnId) return;
+    const epoch = await turn.epoch;
     if (epoch)
-      await this.ledger.observe(agentId, turnId, undefined, Date.now(), epoch);
+      await this.ledger.observe(agentId, turn.id, undefined, Date.now(), epoch);
   }
   async close(agentId: string) {
-    const setup = this.watchers.get(agentId);
+    const watch = this.watchers.get(agentId);
     this.watchers.delete(agentId);
-    if (setup) (await setup.catch(() => null))?.();
-    for (const id of this.turns.keys())
-      if (id.startsWith(agentId + ":")) this.turns.delete(id);
+    this.turns.delete(agentId);
+    watch?.stop();
   }
   async stop() {
     this.stopped = true;
     for (const id of this.watchers.keys()) await this.close(id);
-    await Promise.allSettled([...this.inFlight]);
-    await this.ledger.flush();
+    this.turns.clear();
+    await Promise.allSettled(this.inFlight);
   }
 }

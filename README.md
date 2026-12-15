@@ -18,7 +18,7 @@ chmod 600 ~/.secrets/paseo-codexapi
 nano ~/.secrets/paseo-codexapi
 ```
 
-Save one OpenAI API key on a single line. In an idle **Codex** conversation, open **Codex: ChatGPT login** above the composer and choose **Use API key**. Choose **Use ChatGPT login** to restore that session's normal launch environment.
+Save one OpenAI API key on a single line in a regular file. In an idle **Codex** conversation, open **Codex: ChatGPT login** above the composer and choose **Use API key**. Choose **Use ChatGPT login** to restore that session's normal launch environment.
 
 The picker shows the **selected mode**. It cannot tell which account Codex actually uses. If the normal login is missing or uses an API key, see [Check credentials](docs/cookbook/credentials.md) first.
 
@@ -45,6 +45,7 @@ These previews render the plugin's menu and settings with a simulated Paseo host
 | The picker is missing or switching fails | [Restore the picker and recover a session](docs/cookbook/switching.md) |
 | The host uses the wrong login, a key was removed or a request fails | [Check credentials](docs/cookbook/credentials.md) |
 | Costs are missing or the remaining allowance looks wrong | [Reconcile spending](docs/cookbook/spending.md) |
+| Saved selections or spending fail to load | [Recover local state](docs/cookbook/storage.md) |
 | You want to uninstall or clean up leftover credentials | [Remove the plugin cleanly](docs/cookbook/removal.md) |
 
 ## How it works
@@ -73,9 +74,11 @@ The daemon keeps the following files under `$PASEO_HOME/codex-auth`, normally `~
 
 | Path | Contents |
 | --- | --- |
-| `modes.json` | Agent IDs and saved choices |
-| `spending.json` | Local usage, budget corrections and cycle history |
+| `modes.sqlite` | Agent IDs and saved choices |
+| `spending.sqlite` | Local usage, budget corrections and cycle history |
 | `homes/` | Per-agent directories with copied configuration, links and a temporary plaintext `auth.json` |
+
+On upgrade, each database imports its matching JSON file once, on first use. Original files remain unchanged. Older builds read only the original JSON, so a downgrade will miss newer selections and spending. See [Recover local state](docs/cookbook/storage.md) before restoring a backup.
 
 The credential copy has mode 0600. The plugin tries to remove it on agent close or return to normal login. Crashes can leave copies. Protect these directories and backups. The normal Codex login file stays untouched. Settings hold names, paths and budgets. The picker receives IDs and names. Only use trusted hosts, clients and projects.
 
@@ -101,6 +104,12 @@ After editing an installed checkout, typecheck before reloading it and confirm t
 npm run typecheck
 paseo plugin reload codex-auth
 paseo plugin ls codex-auth
+```
+
+To measure a synthetic 50,000-turn history without opening your own data, run the [performance benchmark](docs/performance.md).
+
+```bash
+npm run bench
 ```
 
 ### Recreate the previews

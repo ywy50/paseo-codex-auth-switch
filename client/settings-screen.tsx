@@ -1,3 +1,4 @@
+import {draftStorage} from "./web";
 import React, { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
@@ -20,6 +21,7 @@ const draft = (key: KeyFile): Draft => ({
 
 function nextResetDate(key: Draft) {
   const day = Number(key.day);
+  if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(key.time)) return "";
   if (!Number.isInteger(day) || day < 1 || day > 31) return "";
   const { end } = cycleWindow(Date.now(), {
     ...key.budget, billingDay: day, billingTime: key.time || "00:00", timeZone: key.zone,
@@ -50,14 +52,17 @@ function KeyActions({ dangerColor, name, disabled, remove, buttonStyle, buttonTe
 function ZonePicker({ value, select, colors }: { value: string; select: (zone: string) => void; colors: PluginSurfaceProps["theme"]["colors"] }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const [local]=useState(()=>Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const matches=React.useMemo(()=>{
+    if(!open)return [];
   const catalog = (Intl as typeof Intl & { supportedValuesOf?: (key: "timeZone") => string[] }).supportedValuesOf?.("timeZone") ?? [];
   const query = search.trim();
   const zones = new Set([local, value, "UTC", ...catalog]);
   if (query) {
     try { zones.add(new Intl.DateTimeFormat("en", { timeZone: query }).resolvedOptions().timeZone); } catch { /* Partial search. */ }
   }
-  const matches = [...zones].filter(zone => zone.toLowerCase().replaceAll("_", " ").includes(query.toLowerCase().replaceAll("_", " "))).slice(0, 8);
+  return  [...zones].filter(zone => zone.toLowerCase().replaceAll("_", " ").includes(query.toLowerCase().replaceAll("_", " "))).slice(0, 8);
+  },[local,open,value,search]);
   const label = { color: colors.foreground, fontSize: 13 };
   const border = { borderWidth: 1, borderColor: colors.border, borderRadius: 6 };
   return <SettingsRow label="Billing cycle time zone">
@@ -114,41 +119,37 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
   const current =
     settings.status === "ready" ? settings.values.keyFiles : undefined;
   const cacheKey = "codex-auth:draft:" + (host?.id ?? "preview");
-  const base = JSON.stringify(current);
+  const base = React.useMemo(()=>JSON.stringify(current),[current]);
+  const savedDraft=React.useMemo(()=>JSON.stringify(current?.map(draft)),[current]);
   const [loaded, setLoaded] = useState("");
   const [original, setOriginal] = useState("");
   useEffect(() => {
     if (!current || loaded === cacheKey) return;
     let pending = pendingSettings.get(cacheKey);
     if (!pending) {
-      try { pending = JSON.parse(globalThis.sessionStorage?.getItem(cacheKey) || "null"); } catch {}
+      try { pending = JSON.parse(draftStorage()?.getItem(cacheKey) || "null"); } catch {}
     }
     setKeys(pending?.keys ?? current.map(draft));
     setEditing(pending?.editing ?? null);
     setOriginal(pending?.base ?? base);
     setLoaded(cacheKey);
   }, [current, loaded, cacheKey, base]);
-  const dirty = loaded === cacheKey && JSON.stringify(keys) !== JSON.stringify(current?.map(draft));
+  const draftText=React.useMemo(()=>JSON.stringify(keys),[keys]);
+  const dirty = loaded === cacheKey && draftText !== savedDraft;
   function clearDraft() {
     pendingSettings.delete(cacheKey);
-    try { globalThis.sessionStorage?.removeItem(cacheKey); } catch {}
+    try { draftStorage()?.removeItem(cacheKey); } catch {}
   }
   useEffect(() => {
     if (!dirty) return;
     const pending = { keys, editing, base: original };
     pendingSettings.set(cacheKey, pending);
-    try { globalThis.sessionStorage?.setItem(cacheKey, JSON.stringify(pending)); } catch {}
+    try { draftStorage()?.setItem(cacheKey, JSON.stringify(pending)); } catch {}
   }, [dirty, keys, editing, original, cacheKey]);
   useEffect(() => {
     if (loaded === cacheKey && !dirty) clearDraft();
   }, [dirty, loaded, cacheKey]);
-  if (settings.status !== "ready")
-    return (
-      <Text style={{ color: colors.foreground }}>
-        {settings.status === "loading" ? "Loading settings…" : settings.error}
-      </Text>
-    );
-  const validation = preferences.schema.safeParse({
+  const validation = React.useMemo(()=>preferences.schema.safeParse({
     keyFiles: keys.map((key) => ({
       ...key,
       budget: {
@@ -158,7 +159,13 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
         timeZone: key.zone,
       },
     })),
-  });
+  }),[keys]);
+  if (settings.status !== "ready")
+    return (
+      <Text style={{ color: colors.foreground }}>
+        {settings.status === "loading" ? "Loading settings…" : settings.error}
+      </Text>
+    );
   function update(id: string, values: Partial<Draft>) {
     setKeys((previous) =>
       previous.map((key) => (key.id === id ? { ...key, ...values } : key)),

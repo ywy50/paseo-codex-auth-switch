@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
-import { useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
+import {spendingChanged} from "../shared/rpc";
+import { useSubscription,useRpc, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { spending, newCycle, usd, type SpendingState } from "../shared/spending";
 
@@ -8,18 +9,28 @@ export function SpendingScreen({
   theme,
   params,
   children,
-}: PluginScreenProps & { children: (usageForKey: (id: string, editing: boolean, spend: string | undefined, onSpend: (value: string) => void) => React.ReactNode, heading: React.ReactNode) => React.ReactNode }) {
+}: Omit<PluginScreenProps,"openScreen"> & { children: (usageForKey: (id: string, editing: boolean, spend: string | undefined, onSpend: (value: string) => void) => React.ReactNode, heading: React.ReactNode) => React.ReactNode }) {
   const colors = theme.colors;
   const read = useRpc(spending),
     reset = useRpc(newCycle),
     queryClient = useQueryClient();
   const [details, setDetails] = useState<Record<string, boolean>>({});
   const [confirm, setConfirm] = useState<string | null>(null);
-  const query = useQuery({
-    queryKey: ["codex-spending"],
-    queryFn: () => read({}),
-    refetchInterval: 5000,
+  const stream=useSubscription(spendingChanged,{},()=>{
+    void queryClient.invalidateQueries({queryKey:["codex-spending"]});
   });
+  const query = useQuery({
+    queryKey: ["codex-spending",params.agentId],
+    queryFn: () => read({agentId:params.agentId}),
+    refetchInterval: query=>{
+      if(stream.status==="error"||stream.status==="closed")return 30000;
+      const rows=query.state.data?.keys;
+      if(!rows?.length)return false;
+      const end=rows.reduce((min,row)=>Math.min(min,Date.parse(row.resetsAt)),Infinity);
+      return Math.max(1000,Math.min(2147483647,end-Date.now()+100));
+    },
+  });
+  const byId=React.useMemo(()=>new Map(query.data?.keys.map(key=>[key.id,key])),[query.data]);
   const change = useMutation({
     mutationFn: (keyId: string) => reset({ keyId }),
     onSuccess: async () => {
@@ -72,7 +83,7 @@ export function SpendingScreen({
           </View>
         </View>}
         <Pressable accessibilityRole="button" accessibilityLabel="Tracking details" accessibilityState={{ expanded: !!details[key.id] }} hitSlop={8} style={{ alignSelf: "flex-start" }} onPress={() => setDetails((current) => ({ ...current, [key.id]: !current[key.id] }))}>
-          <Text style={{ color: colors.foreground, fontSize: 13 }}>{!!details[key.id] ? "▾" : "▸"}  Tracking details{key.missingSamples > 0 ? ` · ${key.missingSamples} turns without a cost` : ""}</Text>
+          <Text style={{ color: colors.foreground, fontSize: 13 }}>{!!details[key.id] ? "▾" : "▸"}  Tracking details{key.missingSamples > 0 ? ` · ${key.missingSamples} turn${key.missingSamples === 1 ? "" : "s"} without a cost` : ""}</Text>
         </Pressable>
         {details[key.id] ? (
           <View style={{ gap: 4 }}>
@@ -167,7 +178,7 @@ export function SpendingScreen({
       ) : null}
   </>;
   return children((id, editing, spend, onSpend) => {
-    const key = query.data?.keys.find(row => row.id === id);
+    const key = byId.get(id);
     return key ? renderUsage(key, editing, spend, onSpend) : null;
   }, heading);
 }

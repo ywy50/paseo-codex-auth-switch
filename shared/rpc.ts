@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 export const mode = z.union([
   z.enum(["regular", "api"]),
@@ -11,8 +11,8 @@ export const selectedKeyId = (selection: AuthMode): string | null =>
   selection === "regular"
     ? null
     : selection === "api"
-      ? "default"
-      : selection.slice(4);
+    ? "default"
+    : selection.slice(4);
 export const modesSchema = z.record(z.string(), mode);
 export const state = defineRpc({
   name: "codex-auth.state",
@@ -29,8 +29,18 @@ export const choose = defineRpc({
   input: z.object({ agentId: z.string(), mode }),
   output: z.object({ ok: z.literal(true) }),
 });
-export const report = defineRpc({
-  name: "codex-auth.client-report",
-  input: z.object({ registered: z.number(), error: z.string().optional() }),
-  output: z.object({ ok: z.literal(true) }),
+export const picker = defineSubscription({
+  name: "codex-auth.picker",
+  input: z.object({ agentId: z.string() }),
+  event: z.object({
+    selected: mode,
+    keys: keyFiles.output,
+    invalid: z.boolean(),
+  }),
+});
+export type PickerState = z.infer<typeof picker.event>;
+export const spendingChanged = defineSubscription({
+  name: "codex-auth.spending-changed",
+  input: z.object({}),
+  event: z.object({}),
 });

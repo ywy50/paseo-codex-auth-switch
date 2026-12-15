@@ -65,33 +65,6 @@ try {
   });
   const base = `http://127.0.0.1:${server.address().port}`;
   await page.goto(base);
-  await page.evaluate(() => {
-    function simulatedMenu(x, y) {
-      const overlay = document.createElement("div");
-      const holder = document.createElement("div");
-      const surface = document.createElement("div");
-      const icon = document.createElement("span");
-      surface.dataset.menuSurface = "true";
-      Object.assign(surface.style, { position: "fixed", left: x + "px", top: y + "px", width: "280px", height: "96px" });
-      surface.append(icon);
-      holder.append(surface);
-      overlay.append(holder);
-      document.body.append(overlay);
-      return { overlay, icon };
-    }
-    const stray = simulatedMenu(12, 12);
-    const source = simulatedMenu(600, 750);
-    const detachStray = window.suppressUnanchoredCopy("demo", stray.icon);
-    if (stray.overlay.inert) throw new Error("A single menu must stay visible.");
-    const detachSource = window.suppressUnanchoredCopy("demo", source.icon);
-    if (!stray.overlay.inert || source.overlay.inert) throw new Error("Only the duplicate overlay should be hidden.");
-    detachSource();
-    if (stray.overlay.inert) throw new Error("Overlay state must be restored on cleanup.");
-    detachStray();
-    stray.overlay.remove();
-    source.overlay.remove();
-  });
-
   await page
     .getByRole("button", { name: "Codex authentication", exact: true })
     .click();
@@ -110,6 +83,10 @@ try {
   await page.getByRole("button", { name: "Edit key and budget for Personal" }).click();
   await page.getByRole("textbox", { name: "API key file on host" }).waitFor();
   await page.locator(".frame").screenshot({ path: "assets/settings.png" });
+  const time=page.getByRole("textbox",{name:"Start time (24-hour HH:MM)"});
+  await time.fill("1:");
+  if (await page.getByRole("button",{name:"Save changes",exact:true}).isEnabled()) throw Error("Incomplete time accepted");
+  await time.fill("00:00");
   await page.getByRole("button", { name: "Add API key", exact: true }).click();
   await page.getByRole("textbox", { name: "Name in session picker", exact: true }).fill("Personal");
   await page

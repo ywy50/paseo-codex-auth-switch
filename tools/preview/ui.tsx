@@ -37,3 +37,7 @@ export function SettingsInput({ label, hint, initialValue, placeholder, onChange
 export function SettingsSelect({label, value, options, onValueChange}: { label: string; value: string; options: {label: string; value: string}[]; onValueChange(value: string): void }) {
   return <SettingsRow label={label}><select aria-label={label} value={value} onChange={e => onValueChange(e.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></SettingsRow>;
 }
+export {ScrollView} from "react-native";
+export function ComposerPill({label,title,onPress}:any){
+ return <button className="pill" aria-label={title} onClick={onPress}>⚿ {label} <span className="chevron">⌃</span></button>;
+}

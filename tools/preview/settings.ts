@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState,useEffect } from "react";
 const demo = {
   keys: [
     {
@@ -38,6 +38,7 @@ export function demoSpending() {
 }
 export function useRpc(contract: { name: string }) {
   return async (input: { keyId?: string; amount?: number }) => {
+    if(contract.name==="codex-auth.choose"){selected=(input as any).mode; for(const notify of listeners)notify();return {ok:true}}
     if (contract.name === "codex-auth.spending") return demoSpending();
     if (contract.name === "codex-auth.set-cycle-spend") {
       const row = demo.keys.find(key => key.id === input.keyId)!;
@@ -96,4 +97,16 @@ export function useSettings(definition: {
       return true;
     },
   };
+}
+let selected="regular";
+const listeners=new Set<()=>void>();
+export function useAgent(_:string,select:any){return select({provider:"codex",status:"idle"})}
+export function useSubscription(contract:any,input:any,receive:any){
+ useEffect(()=>{
+  if(contract.name!=="codex-auth.picker")return;
+  const notify=()=>receive({selected,keys:demo.keys.map(({id,name})=>({id,name})),invalid:false});
+  listeners.add(notify);notify();
+  return ()=>{listeners.delete(notify)};
+ },[contract]);
+ return {status:"live"};
 }

@@ -23,12 +23,15 @@ export const spendingState = z.object({
 export type SpendingState = z.infer<typeof spendingState>;
 export const spending = defineRpc({
   name: "codex-auth.spending",
-  input: z.object({}),
+  input: z.object({ agentId: z.string().optional() }),
   output: spendingState,
 });
 export const setCycleSpend = defineRpc({
   name: "codex-auth.set-cycle-spend",
-  input: z.object({ keyId: z.string(), amount: z.number().finite().nonnegative() }),
+  input: z.object({
+    keyId: z.string(),
+    amount: z.number().finite().nonnegative(),
+  }),
   output: z.object({ ok: z.literal(true) }),
 });
 export const newCycle = defineRpc({
@@ -36,10 +39,10 @@ export const newCycle = defineRpc({
   input: z.object({ keyId: z.string() }),
   output: z.object({ ok: z.literal(true) }),
 });
-export const usd = (value: number) =>
-  new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 4,
-  }).format(value);
+const currency = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
+});
+export const usd = currency.format;

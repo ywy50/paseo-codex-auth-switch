@@ -8,6 +8,7 @@ import {
   readFile,
   rm,
   stat,
+  lstat,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,6 +40,27 @@ test(
     assert.equal(
       await readFile(join(env.CODEX_HOME, "sessions", "demo"), "utf8"),
       "thread"
+    );
+    const sessions = join(env.CODEX_HOME, "sessions");
+    const localConfig = join(env.CODEX_HOME, "config.toml");
+    const previous = [
+      (await lstat(sessions)).ino,
+      (await stat(localConfig)).ino,
+    ];
+    const again = await apiEnvironment(
+      dir,
+      "one",
+      { CODEX_HOME: base },
+      "sk-rotated"
+    );
+    assert.equal(again.CODEX_HOME, env.CODEX_HOME);
+    assert.deepEqual(
+      [(await lstat(sessions)).ino, (await stat(localConfig)).ino],
+      previous
+    );
+    assert.equal(
+      JSON.parse(await readFile(auth, "utf8")).OPENAI_API_KEY,
+      "sk-rotated"
     );
     const child = spawn("codex", ["app-server"], {
       cwd: dir,

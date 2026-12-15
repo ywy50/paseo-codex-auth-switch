@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "devDependencies": {
-    "@getpaseo/client": "0.15.1",
-    "@getpaseo/plugin": "0.15.1",
+    "@getpaseo/client": "0.21.0",
+    "@getpaseo/plugin": "0.21.0",
+    "@getpaseo/protocol": "0.21.0",
     "@playwright/test": "^1.65.1",
     "@tanstack/react-query": "^5.108.7",
     "@types/node": "^22",
@@ -25,7 +26,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test.mjs test-client.mjs test-spending.mjs test-release.mjs test-docs.mjs",
     "test:codex": "node --import tsx --test test-codex.mjs",
-    "screenshots": "node tools/screenshots.mjs"
+    "screenshots": "node tools/screenshots.mjs",
+    "bench": "node --expose-gc --import tsx tools/bench.mjs"
   },
   "files": [
     "paseo-plugin.json",

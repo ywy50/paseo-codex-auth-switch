@@ -1,6 +1,8 @@
+import { constants } from "node:fs";
+import { openModes } from "./server/modes";
 import { apiEnvironment, forget } from "./server/home";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { SpendingLedger } from "./server/spending";
@@ -10,8 +12,9 @@ import { preferences } from "./shared/settings";
 import {
   state,
   choose,
-  modesSchema,
-  report,
+  picker,
+  spendingChanged,
+  type PickerState,
   keyFiles,
   selectedKeyId,
   type AuthMode,
@@ -23,45 +26,97 @@ export default function contribute(server: PluginServerContext) {
     process.env.PASEO_HOME || join(homedir(), ".paseo"),
     "codex-auth"
   );
-  const file = join(dir, "modes.json");
-  const ledger = new SpendingLedger(dir);
+  const modes = openModes(dir);
+  const panels = new Set<() => void>();
+  function invalidate() {
+    for (const notify of panels) notify();
+  }
+  server.handle(spendingChanged, (_, { push }) => {
+    const notify = () => {
+      void push({}).catch(() => panels.delete(notify));
+    };
+    panels.add(notify);
+    notify();
+    return () => {
+      panels.delete(notify);
+    };
+  });
+  const ledger = new SpendingLedger(dir, Date.now, invalidate);
   const monitor = new SpendMonitor(ledger);
   const switchBaselines = new Map<string, number>();
   const freshAgents = new Set<string>();
-  let modes: Record<string, AuthMode> = {};
-  const ready = readFile(file, "utf8")
-    .then((raw) => {
-      modes = modesSchema.parse(JSON.parse(raw));
-    })
-    .catch((error) => {
-      if (error.code !== "ENOENT") throw error;
-    });
   const locks = new Set<string>();
-  let saving = Promise.resolve();
-  async function save() {
-    const raw = JSON.stringify(modes, null, 2) + "\n";
-    saving = saving
-      .catch(() => {})
-      .then(async () => {
-        await mkdir(dir, { recursive: true, mode: 0o700 });
-        await writeFile(file + ".tmp", raw, { mode: 0o600 });
-        await rename(file + ".tmp", file);
-      });
-    await saving;
+  const viewers = new Map<string, Set<(data: PickerState) => Promise<void>>>();
+  type Settings = Awaited<ReturnType<typeof settings.read>>;
+  function catalog(current: Settings) {
+    const entries = current.status === "ready" ? current.values.keyFiles : [];
+    return {
+      revision: current.revision,
+      invalid: current.status !== "ready",
+      keys: entries,
+      byId: new Map(entries.map((key) => [key.id, key])),
+      choices: entries.map(({ id, name }) => ({ id, name })),
+    };
   }
+  let cached: ReturnType<typeof catalog> | undefined;
+  function config(current: Settings) {
+    if (!current.revision || cached?.revision !== current.revision)
+      cached = catalog(current);
+    return cached;
+  }
+  function publish(agentId: string, current: Settings) {
+    const listeners = viewers.get(agentId);
+    if (!listeners) return;
+    const event = {
+      selected: modes.get(agentId) ?? "regular",
+      keys: config(current).choices,
+      invalid: config(current).invalid,
+    };
+    for (const push of listeners)
+      void push(event).catch(() => {
+        listeners.delete(push);
+        if (!listeners.size && viewers.get(agentId) === listeners)
+          viewers.delete(agentId);
+      });
+  }
+  const stopSettings = settings.subscribe((current) => {
+    for (const id of viewers.keys()) publish(id, current);
+    invalidate();
+  });
+  server.handle(picker, async ({ agentId }, { push }) => {
+    const current = await settings.read();
+    const listeners =
+      viewers.get(agentId) ?? new Set<(data: PickerState) => Promise<void>>();
+    viewers.set(agentId, listeners);
+    listeners.add(push);
+    const remove = () => {
+      listeners.delete(push);
+      if (!listeners.size && viewers.get(agentId) === listeners)
+        viewers.delete(agentId);
+    };
+    try {
+      await push({
+        selected: modes.get(agentId) ?? "regular",
+        keys: config(current).choices,
+        invalid: config(current).invalid,
+      });
+    } catch (error) {
+      remove();
+      throw error;
+    }
+    return remove;
+  });
   async function configuredKeys() {
     const current = await settings.read();
     if (current.status !== "ready")
       throw new Error(
         "Fix the API key file path in Codex Auth Switch settings first."
       );
-    return current.values.keyFiles;
+    return config(current);
   }
   async function key(selection: AuthMode) {
     const id = selectedKeyId(selection);
-    const entry = (await configuredKeys()).find(
-      (candidate) => candidate.id === id
-    );
+    const entry = id ? (await configuredKeys()).byId.get(id) : undefined;
     if (!entry)
       throw new Error(
         "The selected API key file was removed. Choose another key file or ChatGPT login."
@@ -71,7 +126,18 @@ export default function contribute(server: PluginServerContext) {
       configured.startsWith("~/") || configured.startsWith("~\\")
         ? join(homedir(), configured.slice(2))
         : configured;
-    const value = (await readFile(filePath, "utf8")).trim();
+    const handle = await open(
+      filePath,
+      constants.O_RDONLY | constants.O_NONBLOCK
+    );
+    let value: string;
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) throw Error("Choose a regular API key file.");
+      value = (await handle.readFile("utf8")).trim();
+    } finally {
+      await handle.close();
+    }
     if (!value || /[\r\n]/.test(value))
       throw new Error("API key file must contain one nonempty line.");
     return value;
@@ -81,22 +147,34 @@ export default function contribute(server: PluginServerContext) {
     async ({ request }, context) => {
       if (request.provider !== "codex") return;
       if (request.purpose === "history") return;
-      await ready;
-      const selected = modes[request.agentId];
+      const selected = modes.get(request.agentId);
       if (!selected) return;
       const secret = selected !== "regular" ? await key(selected) : "";
-      const env = secret
-        ? await apiEnvironment(dir, request.agentId, request.env ?? {}, secret)
-        : request.env;
-      if (!secret) await forget(dir, request.agentId);
+
+      if (!secret) {
+        await monitor.close(request.agentId);
+        await forget(dir, request.agentId);
+        return request;
+      }
+      const env = await apiEnvironment(
+        dir,
+        request.agentId,
+        request.env ?? {},
+        secret
+      );
       if (request.purpose === "interactive") {
-        await ledger.bind(
-          request.agentId,
-          selectedKeyId(selected),
-          request.reason === "create" || freshAgents.has(request.agentId),
-          switchBaselines.get(request.agentId),
-          true
-        );
+        try {
+          await ledger.bind(
+            request.agentId,
+            selectedKeyId(selected),
+            request.reason === "create" || freshAgents.has(request.agentId),
+            switchBaselines.get(request.agentId),
+            !locks.has(request.agentId)
+          );
+        } catch (error) {
+          await forget(dir, request.agentId);
+          throw error;
+        }
         freshAgents.delete(request.agentId);
         void monitor.watch(context.paseo, request.agentId).catch(() => {});
       }
@@ -110,10 +188,9 @@ export default function contribute(server: PluginServerContext) {
     "agent.turn.before",
     async ({ agent, turnId }, context) => {
       if (agent.provider !== "codex") return;
-      await ready;
-      const selection = modes[agent.id];
+      const selection = modes.get(agent.id);
       if (!selection || selection === "regular") return;
-      if (!(await ledger.binding(agent.id)))
+      if ((await ledger.binding(agent.id))?.keyId !== selectedKeyId(selection))
         await ledger.bind(agent.id, selectedKeyId(selection));
       await monitor.noteTurn(agent.id, turnId);
       await monitor.watch(context.paseo, agent.id);
@@ -126,41 +203,40 @@ export default function contribute(server: PluginServerContext) {
     }
   );
   const removeClose = server.addHook("agent.close.after", async ({ agent }) => {
+    if (agent.provider !== "codex") return;
     await monitor.close(agent.id);
-    if (agent.provider === "codex") await forget(dir, agent.id);
+    if (modes.get(agent.id)) await forget(dir, agent.id);
   });
-  server.handle(spending, async () => ledger.summary(await configuredKeys()));
+  server.handle(spending, async ({ agentId }) => {
+    const { keys, revision } = await configuredKeys();
+    const summary = await ledger.summary(keys, false, revision);
+    return agentId
+      ? { ...summary, sessions: { [agentId]: ledger.session(agentId) } }
+      : summary;
+  });
   server.handle(setCycleSpend, async ({ keyId, amount }) => {
-    const key = (await configuredKeys()).find((key) => key.id === keyId);
+    const key = (await configuredKeys()).byId.get(keyId);
     if (!key) throw new Error("Choose an available key file.");
     await ledger.setCycleSpend(key, amount);
     return { ok: true as const };
   });
   server.handle(newCycle, async ({ keyId }) => {
-    if (!(await configuredKeys()).some((key) => key.id === keyId))
+    if (!(await configuredKeys()).byId.has(keyId))
       throw new Error("Choose an available key file.");
     await ledger.reset(keyId);
     return { ok: true as const };
   });
-  server.handle(report, async ({ registered, error }) => {
-    console.log("Client picker registrations:", registered, error || "OK");
-    return { ok: true as const };
-  });
-  server.handle(keyFiles, async () =>
-    (await configuredKeys()).map(({ id, name }) => ({ id, name }))
-  );
+  server.handle(keyFiles, async () => (await configuredKeys()).choices);
   server.handle(state, async () => {
-    await ready;
-    return { ...modes };
+    return modes.all();
   });
   server.handle(choose, async ({ agentId, mode }, { paseo }) => {
-    await ready;
     if (locks.has(agentId))
       throw new Error("Authentication switch already in progress.");
     locks.add(agentId);
-    const previous = modes[agentId];
     try {
-      const previousBinding = await ledger.binding(agentId);
+      const previous = modes.get(agentId);
+
       const agent = (await paseo.agents.ref(agentId).refresh())?.agent;
       if (!agent || agent.provider !== "codex")
         throw new Error("Select a Codex session.");
@@ -174,15 +250,19 @@ export default function contribute(server: PluginServerContext) {
       const priorCost = agent.lastUsage?.totalCostUsd;
       if (priorCost !== undefined && priorCost > 0)
         switchBaselines.set(agentId, priorCost);
-      modes[agentId] = mode;
+      const previousBinding =
+        mode === "regular" ? undefined : await ledger.binding(agentId);
+      modes.set(agentId, mode);
       try {
-        await save();
         await paseo.agents.ref(agentId).reload();
       } catch {
-        await ledger.restoreBinding(agentId, previousBinding);
-        if (previous) modes[agentId] = previous;
-        else delete modes[agentId];
-        await save();
+        modes.set(agentId, previous);
+        if (mode !== "regular")
+          await Promise.all([
+            ledger.restoreBinding(agentId, previousBinding),
+            forget(dir, agentId),
+            monitor.close(agentId),
+          ]);
         throw new Error(
           "Codex could not resume with the selected authentication. Previous selection restored; reload the agent to retry."
         );
@@ -192,6 +272,11 @@ export default function contribute(server: PluginServerContext) {
       switchBaselines.delete(agentId);
       freshAgents.delete(agentId);
       locks.delete(agentId);
+      if (viewers.has(agentId))
+        void settings
+          .read()
+          .then((current) => publish(agentId, current))
+          .catch(() => {});
     }
   });
   return async () => {
@@ -199,6 +284,11 @@ export default function contribute(server: PluginServerContext) {
     removeTurn();
     removeEnd();
     removeClose();
+    stopSettings();
+    panels.clear();
+    viewers.clear();
     await monitor.stop();
+    ledger.close();
+    modes.close();
   };
 }

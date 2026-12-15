@@ -1,6 +1,6 @@
 # Restore the picker and recover a session
 
-Use this when the menu is missing, disabled or shows **Auth: retry**.
+Use this when the menu is missing, disabled or shows **Codex: reconnect**. Press that label to retry the subscription.
 
 ## Ground rules
 
