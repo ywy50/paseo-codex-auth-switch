@@ -77,7 +77,15 @@ type Totals = {
   cycleDelta: number;
   opening: number;
 };
+// Corrections can arrive just after a settings save, before the next
+// dashboard read. Snapshot all inputs that affect the recorded cycle.
+function cycleInputs(key: KeyFile) {
+  const { timeZone, billingDay, billingTime } = key.budget;
+  return JSON.stringify([timeZone, billingDay, billingTime, key.priorSpend]);
+}
 type Tracked = {
+  inputs: string;
+  adjustmentId: number;
   index: number;
   start: number;
   first: number;
@@ -90,6 +98,7 @@ type Tracked = {
   reload: boolean;
 };
 type Dashboard = {
+  version: number;
   tracked: Map<string, Tracked>;
   dirty: Set<Tracked>;
 };
@@ -383,14 +392,46 @@ export class SpendingLedger {
       delta
     );
   }
+  private dataVersion() {
+    return Number(this.stmt("PRAGMA data_version").get()!.data_version);
+  }
+  private adjustments(id: string, start: number, after: number, now: number) {
+    return this.stmt(
+      `SELECT total(delta) AS lifetime,
+     sum(delta) FILTER(WHERE at>=? AND rowid>?) AS cycle FROM adjustments WHERE keyId=? AND at<=?`
+    ).get(start, after, id, now)!;
+  }
   async setCycleSpend(key: KeyFile, amount: number) {
     if (!Number.isFinite(amount) || amount < 0)
       throw Error("Enter a nonnegative USD amount.");
     const now = this.now();
-    this.transaction(() =>
-      this.adjust(key.id, now, money(amount - this.row(key, now).cycleUsd))
-    );
-    this.changedKey(key.id);
+    const cache = this.cache;
+    const dashboard = cache?.dashboard;
+    const item = dashboard?.tracked.get(key.id);
+    const totals = item?.totals;
+    const delta = this.transaction(() => {
+      if (cache && dashboard && item && totals && !item.reload &&
+          now >= cache.from && now < cache.until && now >= item.last &&
+          item.inputs === cycleInputs(key) && dashboard.version === this.dataVersion()) {
+        // Reuse exact sample totals. Let SQLite sum corrections in its original
+        // order, including the cutoff from a manual reset.
+        const current = money(totals.cycle + totals.opening + totals.cycleDelta);
+        this.adjust(key.id, now, money(amount - current));
+        return this.adjustments(key.id, item.start, item.adjustmentId, now);
+      }
+      this.adjust(key.id, now, money(amount - this.row(key, now).cycleUsd));
+    });
+    if (!delta || !dashboard || !item || !totals) {
+      this.changedKey(key.id);
+      return;
+    }
+    // Never make an uncommitted adjustment visible to a reader.
+    totals.lifetimeDelta = Number(delta.lifetime);
+    totals.cycleDelta = Number(delta.cycle);
+    item.measured = item.priced = true;
+    item.last = now;
+    dashboard.dirty.add(item);
+    this.changed();
   }
   private row(key: KeyFile, now: number, dashboard?: Dashboard, index = 0) {
     const reset = this.stmt("SELECT * FROM resets WHERE keyId=? AND at<=?").get(
@@ -412,10 +453,8 @@ export class SpendingLedger {
      ${dashboard ? ", count(*) FILTER(WHERE cost != CAST(cost*1e9 + 0.5 AS INTEGER)/1e9) AS extraPrecision" : ""}
      FROM samples WHERE keyId=? AND at<=?`
     ).get(start, after, start, after, start, after, key.id, now)!;
-    const delta = this.stmt(
-      `SELECT total(delta) AS lifetime,
-     sum(delta) FILTER(WHERE at>=? AND rowid>?) AS cycle FROM adjustments WHERE keyId=? AND at<=?`
-    ).get(start, Number(reset?.adjustmentId ?? 0), key.id, now)!;
+    const adjustmentId = Number(reset?.adjustmentId ?? 0);
+    const delta = this.adjustments(key.id, start, adjustmentId, now);
     const opening = key.priorSpend;
     const openingThisCycle =
       opening &&
@@ -436,6 +475,8 @@ export class SpendingLedger {
     if (dashboard) {
       dashboard.tracked.set(key.id, {
         index,
+        inputs: cycleInputs(key),
+        adjustmentId,
         start,
         first: stats.first === null ? Infinity : Number(stats.first),
         last: -Infinity,
@@ -528,7 +569,7 @@ export class SpendingLedger {
         sessions[String(s.agentId)] = money(Number(s.amount));
     const dashboard: Dashboard | undefined = includeSessions
       ? undefined
-      : { tracked: new Map(), dirty: new Set() };
+      : { version: this.dataVersion(), tracked: new Map(), dirty: new Set() };
     const rows = keys.map((key, index) => this.row(key, now, dashboard, index));
     const result = {
       updatedAt: new Date(now).toISOString(),

@@ -317,3 +317,49 @@ test("large imports reject every malformed sample field at its original index", 
     );
   }
 });
+
+test("warm corrections match fresh reads through resets, edits, other writers and clock reversal", async t => {
+  const root = await mkdtemp(join(tmpdir(), "warm-corrections-"));
+  let now = Date.UTC(2026, 11, 15);
+  const clock = () => now;
+  const ledger = new SpendingLedger(root, clock);
+  const other = new SpendingLedger(root, clock);
+  t.after(async () => {
+    ledger.close();
+    other.close();
+    await rm(root, {recursive:true, force:true});
+  });
+  const key = structuredClone(keys[0]);
+  const report = () => ledger.summary([key], false, "fixed");
+  const expectAmount = async amount => {
+    const live = await report();
+    assert.equal(live.keys[0].cycleUsd,amount);
+    assert.deepEqual(live,await other.summary([key],false,String(++revision)));
+  };
+  let revision = 0;
+  await ledger.bind("agent",key.id,true);
+  await ledger.observe("agent","first",1);
+  const original = await report();
+  await ledger.observe("agent","second",1.25);
+  await ledger.setCycleSpend(key,2);
+  await ledger.setCycleSpend(key,3.5);
+  await expectAmount(3.5);
+  assert.equal(original.keys[0].cycleUsd,1);
+  now += 1000;
+  await ledger.reset(key.id);
+  await expectAmount(0);
+  now += 1000;
+  await ledger.setCycleSpend(key,4);
+  now -= 500;
+  await expectAmount(0);
+  now += 500;
+  await expectAmount(4);
+  await other.observe("agent","third",2.25);
+  await ledger.setCycleSpend(key,7.123456789);
+  await expectAmount(7.123456789);
+  assert.equal((await report()).keys[0].lifetimeUsd,10.623456789);
+  // A settings change can reach the correction RPC before dashboard refresh.
+  const edited = {...key, priorSpend:{earlierUsd:2,cycleUsd:10,at:now}};
+  await ledger.setCycleSpend(edited,20);
+  assert.equal((await ledger.summary([edited],false,"changed")).keys[0].cycleUsd,20);
+});

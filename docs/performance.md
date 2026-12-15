@@ -1,5 +1,59 @@
 # Performance review
 
+## Release 0.1.1 compared with 0.1.0
+
+The largest improvement was correcting spend on an open dashboard. For 100 corrections the median elapsed time fell from 93.04 ms to 6.56 ms, about 14.2× faster. CPU time fell 91.7% and sampled peak heap growth fell 48.5%. Peak process memory across the active workload fell 1.2%. These measurements do not establish a 1,000× speedup or 90% lower overall resource use.
+
+Two full scans of a key's charge history were redundant when a dashboard already had exact sample totals. Corrections can now reuse those totals inside the write transaction. SQLite still sums the adjustments for that key, so the work grows with correction history. Changed cycle inputs, manual resets, clock changes outside the cached interval, other database writers and precision limits trigger a full read. The cache changes only after commit.
+
+### Paired runs
+
+Medians of ten pairs per benchmark on Linux, Node 24.22.3, with the same two benchmark scripts in both versions. Each pair ran in fresh processes, alternating which version ran first. Each fixture used 50,000 samples, 1,000 agents, 20 keys and a temporary memory-backed filesystem. Run `npm run bench:active` and `npm run bench` in each checkout. Both assert the expected totals. The active dashboard refreshes after each operation.
+
+| Workload | 0.1.0 elapsed | 0.1.1 elapsed | 0.1.0 CPU | 0.1.1 CPU |
+| --- | ---: | ---: | ---: | ---: |
+| 100 corrections | 93.037 ms | 6.556 ms | 92.654 ms | 7.691 ms |
+| 200 unpriced events | 21.571 ms | 21.366 ms | 23.334 ms | 22.733 ms |
+| 200 priced events | 23.045 ms | 24.505 ms | 23.818 ms | 25.090 ms |
+| 1,000 cached session totals | 0.246 ms | 0.255 ms | 0.561 ms | 1.047 ms |
+| 1,000 compact picker decodes | — | — | 3.914 ms | 3.923 ms |
+| Open and import legacy data | 90.82 ms | 89.87 ms | 95.709 ms | 95.204 ms |
+| 200 warm summaries | 0.255 ms | 0.230 ms | 1.260 ms | 1.148 ms |
+| 20 duplicate observations | 0.790 ms | 0.810 ms | 0.829 ms | 0.867 ms |
+| 20 appends | 2.030 ms | 2.115 ms | 2.094 ms | 2.160 ms |
+| Whole mixed workload | — | — | 177.116 ms | 179.955 ms |
+
+| Memory metric | 0.1.0 | 0.1.1 |
+| --- | ---: | ---: |
+| Corrections, peak heap growth | 856,072 B | 440,784 B |
+| Unpriced events, peak heap growth | 891,920 B | 892,368 B |
+| Priced events, peak heap growth | 827,632 B | 827,616 B |
+| Cached session totals, peak heap growth | 140,396 B | 145,212 B |
+| Compact picker decodes, retained heap | 158,296 B | 160,244 B |
+| Active process peak RSS | 133,984 KiB | 132,420 KiB |
+| Mixed workload, retained heap | 422,072 B | 423,144 B |
+| Mixed process peak RSS | 118,358 KiB | 118,100 KiB |
+
+Peak heap growth samples JavaScript allocations between collections. Peak RSS includes the Node runtime, fixtures and SQLite. Short operations are sensitive to scheduling, compilation and garbage collection. The measured CPU increase for cached session reads was under 0.5 ms per 1,000 reads. The compact picker workload decodes 81,000 bytes in each version. It excludes initial menu construction, the desktop app and transport.
+
+### Import experiments
+
+Five fresh processes per variant, reversing the order between runs. Each experiment changed one setting in a disposable copy. The measurements below are medians from this separate experiment. Only compare values within this table. The faster sorting and page configurations increased process memory. The smaller differences did not justify changing the import defaults. The epoch experiment assumed matching legacy epoch records, which arbitrary imports cannot guarantee.
+
+| Import strategy | Elapsed ms | CPU ms | Peak RSS KiB |
+| --- | ---: | ---: | ---: |
+| Baseline, batches of 128 | 165.16 | 155.186 | 117,052 |
+| 32 rows | 155.06 | 150.401 | 117,444 |
+| 64 rows | 156.76 | 151.708 | 117,832 |
+| 256 rows | 152.55 | 153.494 | 117,916 |
+| 512 rows | 154.03 | 153.688 | 117,772 |
+| Sort in memory | 151.55 | 143.493 | 119,172 |
+| 512 KiB cache | 157.59 | 159.466 | 117,564 |
+| 2,048 KiB cache | 153.69 | 153.309 | 118,344 |
+| 8,192-byte pages | 150.78 | 143.762 | 123,556 |
+| Skip matching epoch writes | 151.29 | 154.380 | 117,920 |
+| Single-row inserts | 189.32 | 181.717 | 120,012 |
+
 ## Native composer menu after 0.1.0
 
 Paseo needs all menu items when the button is registered. The plugin sends IDs and names once per visible conversation and again when the settings revision changes. It shares a single registration and subscription across panes showing the same conversation. Later mode changes still use the compact payload on hosts with a revision. A reconnect starts with a full menu.

@@ -38,6 +38,12 @@ echo "Testing Git archive $sha without node_modules"
 
 # No inherited daemon endpoint, account credentials or relay. Every plugin
 # command targets the new socket. The trap owns only this foreground process.
+switch_script="$PWD/tools/check-switch.mjs"
+if [[ "${PASEO_TEST_SWITCH:-}" == 1 ]]; then
+  mkdir -m 700 "$root/project" "$home/.secrets" "$home/.codex"
+  printf "%s\n" sk-test-only > "$home/.secrets/paseo-codexapi"
+  printf "%s\n" "check_for_update_on_startup = false" > "$home/.codex/config.toml"
+fi
 cd "$root"
 isolated=(env -i "PATH=$PATH" "HOME=$home" "TMPDIR=$root"
   "PASEO_HOME=$home/.paseo" "PASEO_LISTEN=$socket" PASEO_RELAY_ENABLED=false "$cli")
@@ -57,6 +63,9 @@ for ((i=0; i<60; i++)); do
     '
     test -s "$home/.paseo/codex-auth/modes.sqlite"
     echo "codex-auth is running on the isolated daemon."
+    if [[ "${PASEO_TEST_SWITCH:-}" == 1 ]]; then
+      env -i "PATH=$PATH" "HOME=$home" "PASEO_HOME=$home/.paseo" "PASEO_LISTEN=$socket" node "$switch_script"
+    fi
     exit 0
   fi
   if ! kill -0 "$pid" 2>/dev/null; then break; fi

@@ -50,6 +50,12 @@ npm install --prefix "$cli_dir" --ignore-scripts --no-save --no-audit --no-fund 
 PASEO_CLI="$cli_dir/node_modules/.bin/paseo" npm run check:install
 ```
 
+When Codex is installed, run the extended check before release. It creates one idle agent in the isolated instance, verifies the picker subscription, switches to a synthetic key and back, checks credential cleanup and exercises corrections and rollover. It sends no prompt and cannot verify a real account or billing.
+
+```bash
+PASEO_TEST_SWITCH=1 npm run check:install
+```
+
 Record the SHA printed by the check. Require `codex-auth` to reach `running` without errors. A working development checkout can mask unresolved type imports. If installation fails, follow [the source installation runbook](cookbook/source-install.md), commit the fix and retest. Both Checks and the read-only Release job repeat this installation on the checked-out commit.
 
 ## Tag the verified commit

@@ -100,6 +100,12 @@ Before tagging, [test the committed source without development dependencies](doc
 npm run check:install
 ```
 
+To exercise both switch directions on an idle disposable Codex agent, use this extended installation check with Codex on PATH. It uses a synthetic key, verifies the picker and budget updates and sends no prompt.
+
+```bash
+PASEO_TEST_SWITCH=1 npm run check:install
+```
+
 With Codex on PATH, check API login detection, file permissions and shared session paths using a temporary home and a synthetic key. This sends no prompt.
 
 ```bash
@@ -139,12 +145,12 @@ Inspect `assets/` and `dist/preview/spending-compact.png`. A preview cannot veri
 
 ## Release archives
 
-For v0.1.0, download the source archive and its SHA-256 checksum from GitHub Releases. In the download directory, verify the archive and extract it before following the quick start. Keep the extracted folder in a permanent location on the daemon host.
+For v0.1.1, download the source archive and its SHA-256 checksum from GitHub Releases. In the download directory, verify the archive and extract it before following the quick start. Keep the extracted folder in a permanent location on the daemon host.
 
 ```bash
-sha256sum -c paseo-codex-auth-switch-v0.1.0.tar.gz.sha256 &&
-tar -xzf paseo-codex-auth-switch-v0.1.0.tar.gz &&
-cd paseo-codex-auth-switch-v0.1.0
+sha256sum -c paseo-codex-auth-switch-v0.1.1.tar.gz.sha256 &&
+tar -xzf paseo-codex-auth-switch-v0.1.1.tar.gz &&
+cd paseo-codex-auth-switch-v0.1.1
 ```
 
 ## Releasing

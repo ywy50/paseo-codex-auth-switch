@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-16
+
+### Changed
+
+- Budget corrections reuse verified dashboard totals when the cycle and database are unchanged.
+- A new isolated release check switches an idle Codex agent to a synthetic API key and back, verifies picker events and checks corrections and rollover without sending a prompt.
+
 ### Fixed
 
 - Use the same Paseo composer menu as Claude Auth Switch, including the key icon, chevron, selection checks, disabled choices, switching status and retry action. Share one registration across panes showing the same conversation.
