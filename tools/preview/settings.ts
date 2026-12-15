@@ -1,4 +1,4 @@
-import { useState,useEffect } from "react";
+import { useState, useEffect } from "react";
 const demo = {
   keys: [
     {
@@ -38,15 +38,14 @@ export function demoSpending() {
 }
 export function useRpc(contract: { name: string }) {
   return async (input: { keyId?: string; amount?: number }) => {
-    if(contract.name==="codex-auth.choose"){selected=(input as any).mode; for(const notify of listeners)notify();return {ok:true}}
     if (contract.name === "codex-auth.spending") return demoSpending();
     if (contract.name === "codex-auth.set-cycle-spend") {
-      const row = demo.keys.find(key => key.id === input.keyId)!;
+      const row = demo.keys.find((key) => key.id === input.keyId)!;
       const amount = input.amount!;
       row.lifetimeUsd += amount - row.cycleUsd;
       row.cycleUsd = amount;
       row.remainingUsd = Math.max(0, row.allowanceUsd - amount);
-      return {ok: true};
+      return { ok: true };
     }
     if (contract.name === "codex-auth.new-cycle") {
       const key = demo.keys.find((key) => key.id === input.keyId);
@@ -84,10 +83,11 @@ export function useSettings(definition: {
           budget: { allowanceUsd: 50, billingDay: 1, timeZone: "UTC" },
         },
       ],
-    }),
+    })
   );
   useEffect(() => {
-    const update = (event: Event) => setValues(definition.schema.parse((event as CustomEvent).detail));
+    const update = (event: Event) =>
+      setValues(definition.schema.parse((event as CustomEvent).detail));
     window.addEventListener("preview-settings", update);
     return () => window.removeEventListener("preview-settings", update);
   }, [definition]);
@@ -103,19 +103,38 @@ export function useSettings(definition: {
     },
   };
 }
-let selected="regular";
-const listeners=new Set<()=>void>();
-export function useAgent(_:string,select:any){return select({provider:"codex",status:"idle"})}
-export function useSubscription(contract:any,input:any,receive:any){
- useEffect(()=>{
-  if(contract.name!=="codex-auth.picker")return;
-  const notify=()=>{
-    const keys=demo.keys.map(({id,name})=>({id,name}));
-    const selectedId=selected==="api"?"default":selected.slice(4);
-    receive({selected,keys:input.labelOnly?keys.filter(key=>key.id===selectedId):keys,single:keys.length===1,invalid:false});
-  };
-  listeners.add(notify);notify();
-  return ()=>{listeners.delete(notify)};
- },[contract]);
- return {status:"live"};
+
+export function useAgent(_: string, select: any) {
+  const query = new URLSearchParams(location.search);
+  return select({
+    provider: query.get("provider") || "codex",
+    status: query.get("status") || "idle",
+  });
+}
+export function useSubscription() {
+  return { status: "live" };
+}
+
+let selected = "regular";
+const listeners = new Set<() => void>();
+export function subscribe(contract: any, input: any, receive: any) {
+  if (contract.name !== "codex-auth.picker")
+    throw Error("Unexpected subscription");
+  const notify = () =>
+    receive({
+      selected,
+      keys: demo.keys.map(({ id, name }) => ({ id, name })),
+      invalid: false,
+    });
+  listeners.add(notify);
+  notify();
+  return Object.assign(() => listeners.delete(notify), {
+    ready: Promise.resolve(),
+  });
+}
+export async function rpc(contract: any, input: any) {
+  if (contract.name !== "codex-auth.choose") throw Error("Unexpected RPC");
+  selected = input.mode;
+  for (const notify of listeners) notify();
+  return { ok: true };
 }

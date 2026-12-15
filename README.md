@@ -25,7 +25,7 @@ The picker shows the **selected mode**. It cannot tell which account Codex actua
 
 ## Interface previews
 
-The composer menu switches one saved conversation at a time.
+The composer menu switches one saved conversation at a time. Paseo can shorten the pill label. Open the key menu to see the full name and the check beside the selected login.
 
 ![Codex picker with Work selected and ChatGPT and Personal available](assets/picker.png)
 
@@ -64,7 +64,7 @@ Renaming or reordering preserves the entry ID. Editing its path or replacing its
 
 ### API spending and monthly budgets
 
-Set a USD allowance, reset day, local time and time zone per key. A short month uses its last day when necessary. **Reset cycle spend now** keeps earlier history and the next scheduled rollover. Unused allowance expires.
+Set a USD allowance, reset day, local time and time zone per key. On desktop and web, **Next monthly budget reset** shows the next occurrence. Pick a date to set the recurring day of the month and use the adjacent clock for local time. Native apps show separate day and 24-hour time fields. A short month uses its last day when necessary. **Reset cycle spend now** keeps earlier history and the next scheduled rollover. Unused allowance expires.
 
 Paseo may report tokens without dollar costs. The plugin only adds reported USD amounts and manual corrections. It cannot see other hosts, query OpenAI billing or enforce spending caps. Entries sharing a key or organization have separate ledgers. [Reconcile spending](docs/cookbook/spending.md) before relying on a balance.
 

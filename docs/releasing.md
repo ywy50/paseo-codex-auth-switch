@@ -14,6 +14,12 @@ For the first public release, review the repository history for private informat
 
 Review the Paseo minimum in the manifest, README and overview. Refresh and inspect [the previews](../README.md#recreate-the-previews) after UI changes. Check both the app and daemon before claiming live switching support.
 
+### Compare the interface with Claude Auth Switch
+
+Check both the plugin code and the rendered controls. Compare the native composer button, menu rows, selected and disabled states, switching, retry and duplicate panes. Verify the wallet shortcut and the plugin settings entry open the same cards. Compare a new key and an existing key, including the reset calendar and clock, time zone search, validation, save, discard, removal, tracking details, spending correction and reset confirmation. Keep Codex labels and cost warnings.
+
+Run the preview checks at desktop and narrow widths. Inspect the listing images and `dist/preview/new-key.png` and `dist/preview/edit-compact.png`. The preview simulates Paseo. Check the registered menu in a disposable host or the app browser test harness before publishing UI changes. Keep live conversations untouched.
+
 ## Validate the candidate
 
 Run the CI checks, then exercise the local Codex app server and validate the notes before publishing.

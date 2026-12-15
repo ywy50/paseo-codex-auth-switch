@@ -65,7 +65,7 @@ export function SpendingScreen({
             <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               {editing && index === 0 ? <>
                 <TextInput accessibilityLabel="Current cycle spend (USD)" keyboardType="decimal-pad"
-                  style={[actionText, { backgroundColor: colors.surface2, borderRadius: 5, paddingHorizontal: 8, paddingVertical: 5, width: 100 }]}
+                  style={[actionText, { backgroundColor: colors.surface2, borderRadius: 5, paddingHorizontal: 8, paddingVertical: 5, width: 100, maxWidth: "100%" }]}
                   value={spend ?? String(key.cycleUsd)}
                   onChangeText={onSpend} />
 

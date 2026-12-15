@@ -49,6 +49,8 @@ export default function contribute(server: PluginServerContext) {
   type Viewer = {
     push: (data: PickerState) => Promise<void>;
     labelOnly?: boolean;
+    menuUpdates?: boolean;
+    revision?: string | null;
   };
   const viewers = new Map<string, Set<Viewer>>();
   type Settings = Awaited<ReturnType<typeof settings.read>>;
@@ -68,8 +70,8 @@ export default function contribute(server: PluginServerContext) {
       cached = catalog(current);
     return cached;
   }
-  // A closed pill needs at most one name. Only send the full menu to an
-  // open popover or a client that predates the optional labelOnly flag.
+  // Native menus need every name on mount and settings changes. Subsequent
+  // selections only need the new caption. Older clients keep their wire format.
   function snapshot(
     selected: AuthMode,
     current: Settings,
@@ -92,7 +94,9 @@ export default function contribute(server: PluginServerContext) {
     const selected = modes.get(agentId) ?? "regular";
     let menu: PickerState | undefined, pill: PickerState | undefined;
     for (const viewer of listeners) {
-      const event = viewer.labelOnly
+      const unchanged = viewer.menuUpdates && current.revision && viewer.revision === current.revision;
+      viewer.revision = current.revision;
+      const event = viewer.labelOnly || unchanged
         ? (pill ??= snapshot(selected, current, true))
         : (menu ??= snapshot(selected, current));
       void viewer.push(event).catch(() => removeViewer(agentId, viewer));
@@ -106,10 +110,10 @@ export default function contribute(server: PluginServerContext) {
     for (const id of viewers.keys()) publish(id, current);
     invalidate();
   });
-  server.handle(picker, async ({ agentId, labelOnly }, { push }) => {
+  server.handle(picker, async ({ agentId, labelOnly, menuUpdates }, { push }) => {
     const current = await settings.read();
     const listeners = viewers.get(agentId) ?? new Set<Viewer>();
-    const viewer = { push, labelOnly };
+    const viewer: Viewer = { push, labelOnly, menuUpdates, revision: current.revision };
     listeners.add(viewer);
     viewers.set(agentId, listeners);
     const remove = () => removeViewer(agentId, viewer);

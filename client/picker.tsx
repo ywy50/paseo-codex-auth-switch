@@ -1,141 +1,59 @@
-import React, { useState } from "react";
-import { Text, Pressable, View } from "react-native";
+import { useEffect, useRef } from "react";
 import {
   useAgent,
-  useRpc,
-  useSubscription,
+  type PluginClientContext,
   type PluginComposerPillItemProps,
-  type PluginPopoverProps,
 } from "@getpaseo/plugin/client";
-import { ComposerPill, ScrollView } from "@getpaseo/plugin/client/ui";
-import { choose, picker, type PickerState } from "../shared/rpc";
-import { label, options } from "./controls";
+import { createPicker } from "./controls";
+import { RegularLoginIcon, SelectedRegularLoginIcon } from "./menu-icon";
 
-export function AuthPill(props: PluginComposerPillItemProps) {
-  const codex = useAgent(props.agentId, (a) => a.provider === "codex");
-  const [attempt, retry] = useState(0);
-  return codex ? (
-    <VisiblePill
-      key={props.agentId + ":" + attempt}
-      {...props}
-      retry={() => retry((n) => n + 1)}
-    />
-  ) : null;
-}
-function VisiblePill({
-  agentId,
-  openPopover,
-  retry,
-}: PluginComposerPillItemProps & { retry: () => void }) {
-  const [caption, setCaption] = useState("Codex: loading…");
-  const sub = useSubscription(picker, { agentId, labelOnly: true }, (data) =>
-    setCaption(label(data))
-  );
-  const failed = sub.status === "error" || sub.status === "closed";
-  return (
-    <ComposerPill
-      icon="KeyRound"
-      title="Codex authentication"
-      label={failed ? "Codex: reconnect" : caption}
-      onPress={
-        failed
-          ? retry
-          : () => openPopover((props) => <Menu {...props} agentId={agentId} />)
+export function contributePicker(client: PluginClientContext) {
+  // Multiple panes can mount the same composer. Share one native registration
+  // and one subscription until its last visible copy is gone.
+  const visible = new Map<string, ReturnType<typeof createPicker>>();
+  function AuthPill({ agentId, workspaceId }: PluginComposerPillItemProps) {
+    const busy = useAgent(agentId, (a) =>
+      a.provider !== "codex"
+        ? null
+        : !a.status || a.status === "initializing" || a.status === "running"
+    );
+    const codex = busy !== null;
+    const current = useRef<ReturnType<typeof createPicker> | null>(null);
+    useEffect(() => {
+      if (!codex || !workspaceId) return;
+      const id = JSON.stringify([workspaceId, agentId]);
+      let pill = visible.get(id);
+      if (!pill) {
+        pill = createPicker(client, workspaceId, agentId, {
+          checked: SelectedRegularLoginIcon,
+          unchecked: RegularLoginIcon,
+        });
+        visible.set(id, pill);
       }
-    />
-  );
-}
-
-function Menu({
-  theme,
-  close,
-  agentId,
-}: PluginPopoverProps & { agentId: string }) {
-  const status = useAgent(agentId, (a) => a.status);
-  const [data, set] = useState<PickerState>();
-  const sub = useSubscription(picker, { agentId }, set);
-  const failed = sub.status === "error" || sub.status === "closed";
-  const select = useRpc(choose);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const busy =
-    pending || !status || status === "initializing" || status === "running";
-  const colors = theme.colors;
-  const text = {
-    fontSize: theme.fontSize?.base ?? 14,
-    color: colors.foreground,
+      current.current = pill;
+      pill.mounts++;
+      return () => {
+        current.current = null;
+        if (--pill.mounts === 0) {
+          visible.delete(id);
+          pill.stop();
+        }
+      };
+    }, [codex, workspaceId, agentId]);
+    useEffect(
+      () => current.current?.setBusy(busy !== false),
+      [busy, codex, workspaceId, agentId]
+    );
+    return null;
+  }
+  const stop = client.addComposerPillItem({
+    id: "authentication",
+    title: "Codex authentication",
+    Component: AuthPill,
+  });
+  return () => {
+    stop();
+    for (const pill of visible.values()) pill.stop();
+    visible.clear();
   };
-  return (
-    <ScrollView
-      style={{ maxHeight: 360 }}
-      contentContainerStyle={{ padding: 6 }}
-    >
-      {failed || !data ? (
-        <Text style={text}>
-          {failed
-            ? "Cannot load login choices. Reopen this menu to retry."
-            : "Loading…"}
-        </Text>
-      ) : (
-        <View accessibilityRole="menu">
-          {data.invalid && (
-            <Text style={{ ...text, color: colors.statusDanger }}>
-              Check Codex Auth Switch settings.
-            </Text>
-          )}
-          {options(data, busy).map((item) => (
-            <Pressable
-              key={item.mode}
-              accessibilityRole="menuitem"
-              accessibilityLabel={item.name}
-              accessibilityState={{
-                disabled: item.disabled,
-                selected: item.checked,
-              }}
-              disabled={item.disabled}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 10,
-                padding: 12,
-              }}
-              onPress={async () => {
-                setPending(true);
-                setError("");
-                try {
-                  await select({ agentId, mode: item.mode });
-                  close();
-                } catch (e) {
-                  setError(
-                    e instanceof Error
-                      ? e.message
-                      : "Authentication switch failed"
-                  );
-                  setPending(false);
-                }
-              }}
-            >
-              <Text style={{ ...text, color: colors.foregroundMuted }}>
-                {item.checked ? "●" : "○"}
-              </Text>
-              <Text
-                style={{
-                  ...text,
-                  flexShrink: 1,
-                  color: item.disabled
-                    ? colors.foregroundMuted
-                    : colors.foreground,
-                }}
-              >
-                {item.name}
-              </Text>
-            </Pressable>
-          ))}
-          {!!error && (
-            <Text style={{ ...text, color: colors.statusDanger }}>{error}</Text>
-          )}
-        </View>
-      )}
-    </ScrollView>
-  );
 }

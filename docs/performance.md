@@ -1,5 +1,11 @@
 # Performance review
 
+## Native composer menu after 0.1.0
+
+Paseo needs all menu items when the button is registered. The plugin sends IDs and names once per visible conversation and again when the settings revision changes. It shares a single registration and subscription across panes showing the same conversation. Later mode changes still use the compact payload on hosts with a revision. A reconnect starts with a full menu.
+
+Building and updating a native menu takes work proportional to the number of configured keys. There is no periodic agent scan. The earlier collapsed picker benchmarks below measure message decoding only. They exclude the native menu and its initial key list.
+
 ## Third review against 3e48f5b
 
 The biggest savings came from keeping priced turns, corrections and resets local to the affected key. Repeated reads of one session reuse its total. Existing databases, picker messages and credential files keep the same formats.

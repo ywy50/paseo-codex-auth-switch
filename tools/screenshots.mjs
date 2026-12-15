@@ -65,14 +65,61 @@ try {
   });
   const base = `http://127.0.0.1:${server.address().port}`;
   await page.goto(base);
+  await page.evaluate(() => {
+    function simulatedMenu(x, y) {
+      const overlay = document.createElement("div");
+      const holder = document.createElement("div");
+      const surface = document.createElement("div");
+      const icon = document.createElement("span");
+      surface.dataset.menuSurface = "true";
+      Object.assign(surface.style, { position: "fixed", left: x + "px", top: y + "px", width: "280px", height: "96px" });
+      surface.append(icon);
+      holder.append(surface);
+      overlay.append(holder);
+      document.body.append(overlay);
+      return { overlay, icon };
+    }
+    const stray = simulatedMenu(12, 12);
+    const source = simulatedMenu(600, 750);
+    const detachStray = window.suppressUnanchoredCopy("demo", stray.icon);
+    if (stray.overlay.inert) throw new Error("A single menu must stay visible.");
+    const detachSource = window.suppressUnanchoredCopy("demo", source.icon);
+    if (!stray.overlay.inert || source.overlay.inert) throw new Error("Only the duplicate overlay should be hidden.");
+    detachSource();
+    if (stray.overlay.inert) throw new Error("Overlay state must be restored on cleanup.");
+    detachStray();
+    stray.overlay.remove();
+    source.overlay.remove();
+  });
+  const trigger = page.getByRole("button", {name:"Codex authentication", exact:true});
+  const login = page.getByRole("menuitem", { name: "Use ChatGPT login" });
+  const work = page.getByRole("menuitem", { name: "Use API key: Work" });
+  await page.goto(base + "/?duplicate&status=running");
+  await trigger.click();
+  await login.waitFor();
+  if (await page.locator(".pill").count() !== 1 || await page.locator(".menu button:enabled").count())
+    throw Error("Multiple panes must share a single busy menu");
+  await page.goto(base + "/?provider=claude");
+  if (await page.locator(".pill").count()) throw Error("Unexpected non-Codex pill");
+  await page.goto(base);
+  const checkSelection = async (active, other) => {
+    await active.waitFor();
+    if (!await active.isDisabled() || !await other.isEnabled() ||
+        !await active.locator('[data-icon=CircleCheck]').count() ||
+        !await other.locator('[data-icon=Circle]').count() ||
+        !await trigger.locator('[data-icon=KeyRound]').count() ||
+        !await trigger.locator('[data-icon=ChevronUp]').count()) throw Error("Incorrect Paseo menu icons or states");
+  };
   await page
     .getByRole("button", { name: "Codex authentication", exact: true })
     .click();
+  await checkSelection(login, work);
   await page.getByRole("menuitem", { name: "Use API key: Work" }).click();
   await page
     .getByRole("button", { name: "Codex authentication", exact: true })
     .click();
   await page.getByRole("menuitem", { name: "Use ChatGPT login" }).waitFor();
+  await checkSelection(work, login);
   await page.locator(".frame").screenshot({ path: "assets/picker.png" });
   await page.getByRole("menuitem", { name: "Use ChatGPT login" }).click();
   await page
@@ -83,11 +130,41 @@ try {
   await page.getByRole("button", { name: "Edit key and budget for Personal" }).click();
   await page.getByRole("textbox", { name: "API key file on host" }).waitFor();
   await page.locator(".frame").screenshot({ path: "assets/settings.png" });
-  const time=page.getByRole("textbox",{name:"Start time (24-hour HH:MM)"});
-  await time.fill("1:");
-  if (await page.getByRole("button",{name:"Save changes",exact:true}).isEnabled()) throw Error("Incomplete time accepted");
+  const date = page.getByLabel("Next monthly budget reset date", { exact: true });
+  const time = page.getByLabel("Billing cycle start time", { exact: true });
+  const saveChanges = page.getByRole("button", {name:"Save changes", exact:true});
+  const resetLayout = async () => {
+    const at = page.getByText("at", {exact:true});
+    const [a,b,c] = await Promise.all([date,at,time].map(el => el.boundingBox()));
+    if (!a || !b || !c || a.x+a.width>b.x || b.x+b.width>c.x || Math.abs(a.y-c.y)>2 ||
+        c.x+c.width>page.viewportSize().width || Math.abs(a.y+a.height/2-b.y-b.height/2)>2)
+      throw Error("Reset controls misaligned at " + page.viewportSize().width + "px " + JSON.stringify([a,b,c]));
+  };
+  await resetLayout();
+  if ((await date.getAttribute("type")) !== "date" || (await time.getAttribute("type")) !== "time" ||
+      await time.getAttribute("step") !== "60") throw Error("Expected a calendar and minute picker");
+  await time.fill("");
+  if (await saveChanges.isEnabled()) throw Error("Incomplete time accepted");
+  await page.getByText("Enter a valid time in HH:MM format.", {exact:true}).waitFor();
+  if (!await date.inputValue()) throw Error("Clearing the time erased the selected date");
   await time.fill("00:00");
   await page.getByRole("button", { name: "Add API key", exact: true }).click();
+  const blank = page.locator(".settings-card").filter({hasText:"New key file"});
+  await blank.getByText("Give each key file a name.", {exact:true}).waitFor();
+  for (const text of ["Choose a file on the daemon host", "Hide settings", "Session authentication",
+      "Budget and billing cycle", "Next monthly budget reset", "Billing cycle time zone", "UTC ▾",
+      "Unsaved changes", "Discard changes", "Remove key from picker"])
+    await blank.getByText(text, {exact:true}).waitFor();
+  if (!await saveChanges.isDisabled() || !/-01$/.test(await date.inputValue()) || await time.inputValue() !== "00:00")
+    throw Error("Incorrect new-key defaults");
+  await resetLayout();
+  await blank.screenshot({path:"dist/preview/new-key.png"});
+  await date.fill((await date.inputValue()).slice(0,8) + "17");
+  await time.fill("14:35");
+  const checkSchedule = async () => {
+    if (!/-17$/.test(await date.inputValue()) || await time.inputValue() !== "14:35")
+      throw Error("Monthly schedule did not survive a draft or save");
+  };
   await page.getByRole("textbox", { name: "Name in session picker", exact: true }).fill("Personal");
   await page
     .getByRole("textbox", { name: "API key file on host" })
@@ -99,6 +176,7 @@ try {
   if (await editedCard.getByRole("button", {name: "Save changes", exact: true}).count() !== 1) throw Error("Save must be inside the edited card");
   await page.reload();
   await page.getByText("Unsaved changes", {exact:true}).waitFor();
+  await checkSchedule();
   if (await page.getByRole("textbox", {name: "API key file on host"}).inputValue() !== "~/keys/secondary") throw Error("Reload lost the settings draft");
   if (
     await page
@@ -118,6 +196,8 @@ try {
       { exact: true },
     )
     .waitFor();
+  await page.getByRole("button", { name: "Edit key and budget for Secondary" }).click();
+  await checkSchedule();
   await page.getByRole("button", { name: "Edit key and budget for Work" }).click();
   await page
     .getByRole("button", { name: "Remove key from picker", exact: true })
@@ -139,9 +219,18 @@ try {
     .waitFor();
   await page.getByRole("button", { name: "Edit key and budget for Secondary" }).waitFor();
   await page.getByRole("button", { name: "Codex API keys", exact: true }).click();
+  await page.locator(".sidebar-row.active [data-icon=Wallet]").waitFor();
   await page.getByText("≤ $161.50", {exact:true}).waitFor();
   await page.locator(".frame").screenshot({ path: "assets/spending.png" });
+  const help = page.getByRole("button", { name: "How tracking works" });
+  await help.click();
+  for (const question of ["What counts as spend?", "How much is left?", "When does the budget reset?", "Which key does a session use?", "What if I remove a key?"])
+    await page.getByText(question,{exact:true}).waitFor();
+  await help.click();
   await page.getByRole("button", { name: "Edit key and budget for Personal" }).click();
+  await page.getByRole("textbox", {name: "Current cycle spend (USD)"}).fill("-1");
+  await page.getByText("Enter a nonnegative USD amount.").waitFor();
+  if (await saveChanges.isEnabled()) throw Error("Negative correction accepted");
   await page.getByRole("textbox", {name: "Current cycle spend (USD)"}).fill("154");
   await page.getByRole("button", {name: "Save changes", exact: true}).click();
   await page.getByText("Changes saved", {exact:true}).waitFor();
@@ -181,8 +270,18 @@ try {
     await page.addStyleTag({content: ".usage{position:fixed;inset:0;display:flex;flex-direction:column;padding:0;min-height:0;overflow:hidden}"});
     await page.getByRole("button", {name: "Edit key and budget for Work"}).click();
     await page.getByRole("textbox", {name: "Monthly budget (USD)"}).fill("90");
+    await resetLayout();
+    const spend = page.getByLabel("Current cycle spend (USD)");
+    if (await spend.evaluate(el => el.getBoundingClientRect().right > el.parentElement.getBoundingClientRect().right + 1)) throw Error("Spend field overlaps allowance");
+    if (width === 320) {
+      await page.getByRole("button", {name:"Remove key from picker"}).click();
+      const removal = page.getByRole("button", {name:"Confirm removal"});
+      if (await removal.evaluate(el => el.getBoundingClientRect().right > innerWidth)) throw Error("Removal clipped");
+      await page.getByRole("button", {name:"Cancel", exact:true}).click();
+    }
     const save = page.getByRole("button", {name: "Save changes", exact:true});
     await save.scrollIntoViewIfNeeded();
+    if (width === 320) await page.screenshot({path:"dist/preview/edit-compact.png"});
     const inside = el => {
       const r = el.getBoundingClientRect();
       return r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight + 1;

@@ -33,7 +33,7 @@ For a managed Git installation, update through Paseo. Leave the managed director
 
 On both client and daemon use Paseo 0.21.0 or newer. Open a saved workspace session using the built-in Codex provider. A draft, a different provider or a custom provider ID will not show the picker.
 
-If switching failed, [check the selected key](credentials.md). Retry from the composer. If the previous choice was restored but the agent did not reopen, reload that agent in Paseo.
+If the pill shows **Auth: retry**, the switch failed. Review the error and [check the selected key](credentials.md). Retry from the composer. If the previous choice was restored but the agent did not reopen, reload that agent in Paseo.
 
 ## Background
 
@@ -41,4 +41,4 @@ The picker tracks workspace agents. The server rejects concurrent changes and bu
 
 ## Verify
 
-The idle conversation should show its selected login above the composer. Reopen it and confirm the selection persisted. A second conversation should retain its own choice.
+In an idle conversation, open the key pill above the composer. Look for a check beside the selected login and empty circles beside the alternatives. During a turn all rows are disabled. After a failed switch the previous choice is available for retry. Reopen it and confirm the selection persisted. A second conversation should retain its own choice.

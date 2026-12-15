@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Use the same Paseo composer menu as Claude Auth Switch, including the key icon, chevron, selection checks, disabled choices, switching status and retry action. Share one registration across panes showing the same conversation.
+- Restore the calendar and clock on one row for monthly resets on web and desktop. Native apps keep the day and time fields.
+- Prevent the spend input from overlapping the allowance on narrow screens. Match Save styling to validation and host conflicts.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added

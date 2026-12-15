@@ -169,7 +169,7 @@ test("compact caption matches legacy full menu across edits, removals and multip
     else process.env.PASEO_HOME = old;
     await rm(dir, { recursive: true, force: true });
   });
-  let compact, menu;
+  let compact, menu, incremental;
   const subscribe = (input, receive) =>
     handlers.get(picker)(picker.input.parse(input), {
       push: async (e) => receive(picker.event.parse(e)),
@@ -179,6 +179,8 @@ test("compact caption matches legacy full menu across edits, removals and multip
     (e) => (compact = e)
   );
   const full = await subscribe({ agentId: "a" }, (e) => (menu = e));
+  const native = await subscribe({agentId: "a", menuUpdates:true}, e => (incremental = e));
+  assert.deepEqual(incremental, menu);
   const verify = () => {
     assert.ok(compact.keys.length <= 1);
     assert.equal(label(compact), label(menu));
@@ -212,12 +214,15 @@ test("compact caption matches legacy full menu across edits, removals and multip
   );
   verify();
   assert.equal(label(compact), "Codex: API key · API key");
+  assert.deepEqual(incremental, compact);
   onSettings(set([single], "3"));
   verify();
   assert.equal(label(compact), "Codex: API key");
   onSettings(set([{ ...single, name: "New" }], "4"));
   verify();
   onSettings(set([keys[1]], "5"));
+  assert.deepEqual(incremental, menu);
+  native();
   verify();
   assert.equal(label(compact), "Codex: API key unavailable");
   off();

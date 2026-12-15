@@ -1,4 +1,4 @@
-import {draftStorage} from "./web";
+import { draftStorage, resetFields } from "./web";
 import React, { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
@@ -21,16 +21,36 @@ const draft = (key: KeyFile): Draft => ({
 
 function nextResetDate(key: Draft) {
   const day = Number(key.day);
-  if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(key.time)) return "";
+  if (key.time && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(key.time)) return "";
   if (!Number.isInteger(day) || day < 1 || day > 31) return "";
   try {
     const { end } = cycleWindow(Date.now(), {
-      ...key.budget, billingDay: day, billingTime: key.time, timeZone: key.zone,
+      ...key.budget, billingDay: day, billingTime: key.time || "00:00", timeZone: key.zone,
     });
     return localDateString(end, key.zone);
   } catch {
     return "";
   }
+}
+
+function ResetSchedule({ entry, colors, update }: {
+  entry: Draft;
+  colors: PluginSurfaceProps["theme"]["colors"];
+  update: (change: { day: string } | { time: string }) => void;
+}) {
+  const date = nextResetDate(entry);
+  const fields = resetFields(colors, date, entry.time, update);
+  if (!fields) return <>
+    <SettingsInput label="Monthly budget reset day" hint={"Next reset: " + date} initialValue={entry.day} onChangeText={day => update({ day })} />
+    <SettingsInput label="Start time (24-hour HH:MM)" initialValue={entry.time} onChangeText={time => update({ time })} />
+  </>;
+  return <SettingsRow label="Next monthly budget reset">
+    <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+      {fields.date}
+      <Text style={{ color: colors.foreground, fontSize: 13 }}>at</Text>
+      {fields.time}
+    </View>
+  </SettingsRow>;
 }
 
 function KeyActions({ dangerColor, name, disabled, remove, buttonStyle, buttonText }: {
@@ -39,9 +59,9 @@ function KeyActions({ dangerColor, name, disabled, remove, buttonStyle, buttonTe
   buttonText: React.ComponentProps<typeof Text>["style"];
 }) {
   const [confirming, setConfirming] = useState(false);
-  return <View style={{ gap: 8 }}>
+  return <View style={{ gap: 8, maxWidth: "100%" }}>
     {confirming && <Text style={buttonText}>Remove {name} from the session picker?</Text>}
-    <View style={{ flexDirection: "row", gap: 8 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {confirming && <Pressable accessibilityRole="button" style={buttonStyle} onPress={() => setConfirming(false)}><Text style={buttonText}>Cancel</Text></Pressable>}
       <Pressable accessibilityRole="button" disabled={disabled} style={buttonStyle} onPress={() => confirming ? remove() : setConfirming(true)}>
         <Text style={[buttonText, { color: dangerColor }]}>{confirming ? "Confirm removal" : "Remove key from picker"}</Text>
@@ -220,6 +240,7 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
   }
 
   const invalidSpend = keys.some(key => key.spend !== undefined && (!/^\d+(?:\.\d+)?$/.test(key.spend.trim()) || !Number.isFinite(Number(key.spend))));
+  const canSave = dirty && !applying && !settings.saving && !invalidSpend && validation.success && original === base;
   const saveControls = <>
       {invalidSpend && <Text style={buttonText}>Enter a nonnegative USD amount.</Text>}
       {!!failure && <Text style={buttonText}>{failure}</Text>}
@@ -251,7 +272,7 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
             {dirty && <Text accessibilityLiveRegion="polite" style={{color: colors.foregroundMuted, fontSize: 12}}>Unsaved changes</Text>}
           <Pressable
             accessibilityRole="button"
-            disabled={!dirty || applying || settings.saving || invalidSpend || !validation.success || original !== base}
+            disabled={!canSave}
             onPress={async () => {
               if (!validation.success || applying) return;
               setApplying(true);
@@ -278,7 +299,7 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
                 setApplying(false);
               }
             }}
-            style={[buttonStyle, { alignSelf: "center", backgroundColor: colors.foreground, opacity: dirty && validation.success ? 1 : 0.45 }]}
+            style={[buttonStyle, { alignSelf: "center", backgroundColor: colors.foreground, opacity: canSave ? 1 : 0.45 }]}
           >
             <Text style={[buttonText, {color: colors.surface0}]}>
               {settings.saving || applying ? "Saving…" : "Save changes"}
@@ -322,8 +343,7 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
                 <Text accessibilityRole="header" style={{ color: colors.foreground, fontSize: 14, fontWeight: "600" }}>Budget and billing cycle</Text>
               </View>
                   <SettingsInput label="Monthly budget (USD)" placeholder="Optional" initialValue={key.amount} onChangeText={(amount) => update(key.id, { amount })} />
-                    <SettingsInput label="Monthly budget reset day" hint={"Next reset: " + nextResetDate(key)} initialValue={key.day} onChangeText={day => update(key.id, { day })} />
-                    <SettingsInput label="Start time (24-hour HH:MM)" initialValue={key.time} onChangeText={time => update(key.id, { time })} />
+                  <ResetSchedule entry={key} colors={colors} update={change => update(key.id, change)} />
                   <ZonePicker value={key.zone} select={(zone) => update(key.id, { zone })} colors={colors} />
 
               <View style={[actionRow, { alignItems: "flex-end", paddingHorizontal: 16, paddingVertical: 12 }]}>

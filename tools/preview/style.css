@@ -84,55 +84,6 @@ header {
   position: relative;
   width: max-content;
 }
-.pill {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  background: #232c26;
-  border: 1px solid #4b6655;
-  border-radius: 20px;
-  padding: 8px 13px;
-  font-size: 14px;
-  color: #b5e2c4;
-}
-.chevron {
-  color: #96a99d;
-  margin-left: 4px;
-}
-.menu {
-  position: absolute;
-  bottom: 45px;
-  left: 0;
-  background: #262e29;
-  border: 1px solid #56645b;
-  border-radius: 9px;
-  padding: 6px;
-  width: 235px;
-  box-shadow: 0 10px 30px #0007;
-}
-.menu button {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  background: transparent;
-  border: 0;
-  text-align: left;
-  padding: 12px 10px;
-  border-radius: 5px;
-  font-size: 14px;
-}
-.menu button:hover:not(:disabled) {
-  background: #3a4940;
-}
-.menu button:disabled {
-  color: #a4b7aa;
-}
-.check {
-  color: #94d2aa;
-  font-size: 19px;
-  line-height: 16px;
-}
 .composer {
   margin-top: 12px;
   border: 1px solid #414e46;
@@ -179,7 +130,7 @@ footer {
   min-width: 0;
 }
 .demo-sidebar {
-  width: 165px;
+  width: 188px;
   flex-shrink: 0;
   padding: 20px 10px;
   border-right: 1px solid #343d37;
@@ -241,10 +192,38 @@ footer {
   }
 }
 
-.settings-card { border: 1px solid #39403d; border-radius: 8px; overflow: hidden; background: #202522; }
-.native-row { display:flex; gap:12px; align-items:center; justify-content:space-between; padding:11px 14px; }
-.native-row + .native-row { border-top:1px solid #39403d; }
-.native-row > div:first-child { min-width:0; }
-.native-row small { display:block; color:#a7b2ac; overflow-wrap:anywhere; margin-top:3px; }
-.native-row input { width:47%; min-width:0; padding:6px; color:inherit; background:#191e1b; border:1px solid #414943; border-radius:5px; }
-.native-section > strong { display:block; margin:0 0 6px 4px; }
+.pill, .sidebar-row, .menu button { display:flex; align-items:center; gap:8px; }
+.pill {
+  max-width:160px; min-height:32px; padding:4px 12px; color:#a4b4a9;
+  background:#232c26; border:1px solid #414e46; border-radius:16px; font-size:13px;
+}
+.pill span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pill svg, .menu svg { flex:none; }
+.menu {
+  position:absolute; bottom:44px; left:0; min-width:min(280px, calc(100vw - 72px));
+  background:#232c26; border:1px solid #414e46; border-radius:8px; padding:4px;
+  box-shadow:0 10px 30px #0004; display:grid; gap:4px;
+}
+.menu button {
+  min-height:28px; border-radius:6px; border:1px solid transparent; padding:4px 8px;
+  background:transparent; font-size:14px; line-height:18px; text-align:left;
+}
+.menu svg { color:#a4b4a9; }
+.menu button:hover:not(:disabled), .pill:hover { background:#343d38; }
+.menu button:disabled { opacity:0.5; }
+@media (max-width:600px) { .menu button { min-height:44px; } }
+.settings-card { border:1px solid #39403d; border-radius:8px; overflow:hidden; background:#232c26; }
+.native-row {
+  display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between;
+  padding:16px; font-size:14px;
+}
+.native-row > div:first-child { min-width:0; flex:999 1 100px; overflow-wrap:anywhere; }
+.native-row > div:not(:first-child) { max-width:100%; }
+.native-row strong { font-weight:400; }
+.native-row small { display:block; color:#a7b2ac; font-size:12px; margin-top:3px; }
+.native-row > input {
+  flex:1 1 240px; min-width:0; max-width:100%; padding:8px 12px; color:inherit;
+  background:#343d38; border:none; border-radius:6px; height:32px;
+}
+.native-row input { color-scheme:dark; font-family:inherit; }
+.sidebar-row:not(.active) { background:transparent; border-color:transparent; color:#a4b4a9; }

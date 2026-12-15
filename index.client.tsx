@@ -5,7 +5,7 @@ import type {
   PluginSidebarItemProps,
 } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { AuthPill } from "./client/picker";
+import { contributePicker } from "./client/picker";
 import { SettingsScreen } from "./client/settings-screen";
 import { SpendingScreen } from "./client/spending-screen";
 
@@ -51,11 +51,7 @@ export default function contribute(client: PluginClientContext) {
     title: "Codex API keys",
     Component: Sidebar,
   });
-  const stopControls = client.addComposerPillItem({
-    id: "authentication",
-    title: "Codex authentication",
-    Component: AuthPill,
-  });
+  const stopControls = contributePicker(client);
   return () => {
     stopControls();
     stopSidebar();

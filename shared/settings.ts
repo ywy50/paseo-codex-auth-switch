@@ -19,7 +19,7 @@ const validZones=new Set<string>();
 export const budgetSchema = z.object({
   allowanceUsd: z.number().finite().nonnegative().nullable().default(null),
   billingDay: z.number().int().min(1).max(31).default(1),
-  billingTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).default("00:00"),
+  billingTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Enter a valid time in HH:MM format.").default("00:00"),
   timeZone: z
     .string()
     .trim()
