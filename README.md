@@ -2,44 +2,133 @@
 
 ## Quick start
 
-From this checkout on the daemon machine, install the local plugin and open the default key file with private permissions.
+On the daemon machine, enable **Settings → Plugins → Enable plugins**. From this checkout, install the plugin and check the host's normal Codex login.
 
 ```bash
 paseo plugin install "$PWD"
+codex login status
+```
+
+If Codex already uses ChatGPT, create or open the default key file with owner-only access.
+
+```bash
 mkdir -p ~/.secrets
 touch ~/.secrets/paseo-codexapi
 chmod 600 ~/.secrets/paseo-codexapi
 nano ~/.secrets/paseo-codexapi
 ```
 
-Save one OpenAI API key on a single line. In an idle Codex conversation, open **Codex: ChatGPT login** above the composer and choose **Use API key**. Pick **Use ChatGPT login** to return to the daemon's normal Codex credentials. This assumes Codex is already signed in with ChatGPT on the host.
+Save one OpenAI API key on a single line. In an idle **Codex** conversation, open **Codex: ChatGPT login** above the composer and choose **Use API key**. Choose **Use ChatGPT login** to restore that session's normal launch environment.
 
-## Named keys and budgets
+The picker shows the **selected mode**. It cannot tell which account Codex actually uses. If the normal login is missing or uses an API key, see [Check credentials](docs/cookbook/credentials.md) first.
 
-Open **Codex API keys** in the sidebar. Add names and paths on the daemon machine, then save. Renaming a key preserves its selection. Removing a selected key blocks reopening until you choose another login. Switching reloads only that agent and sends no message. A failed reload restores the saved choice. An invalid key may only fail on the next request.
+## Interface previews
 
-The budget panel records any USD costs Paseo supplies. Codex often reports tokens alone. Enter cycle spend manually when needed and check OpenAI billing for actual charges. Budgets do not enforce limits.
+The composer menu switches one saved conversation at a time.
 
-## How sign-in works
+![Codex picker with Work selected and ChatGPT and Personal available](assets/picker.png)
 
-Requires Paseo 0.21.0 or newer, plugins enabled, and a Unix host with the standard OpenAI Codex provider and file-based session history. Adapted from Paseo Claude Auth Switch.
+Open **Codex API keys** in the sidebar or **Settings → Plugins → Codex Auth Switch** to edit a key.
 
-The launch hook keeps the default Codex home for ChatGPT. API sessions use a separate directory per agent under `$PASEO_HOME/codex-auth/homes` (default `~/.paseo/codex-auth/homes`). Symlinks share session files, skills, prompts and instructions. The SQLite directory is shared. The plugin copies config.toml at launch and sets the credential store to file. Custom providers, forced ChatGPT login and nonstandard history paths may interfere.
+![Editing a key file, monthly budget and rollover schedule](assets/settings.png)
 
-The private home contains a plaintext API credential in mode 0600. The plugin removes it on agent close or return to normal login. Crashes can leave copies, including config files, on disk. Protect that directory and its backups. Use only trusted hosts, projects and clients. Settings contain paths and labels. The picker receives key IDs and labels. Switching never edits the normal auth.json.
+The budget panel shows local estimates for each named key.
+
+![Two named keys with sample spending and budget figures](assets/spending.png)
+
+These previews render the plugin's menu and settings with a simulated Paseo host and fictional amounts. They contain no real credentials or conversation history.
+
+## Runbooks
+
+| Symptom or task | Guide |
+| --- | --- |
+| The picker is missing or switching fails | [Restore the picker and recover a session](docs/cookbook/switching.md) |
+| The host uses the wrong login, a key was removed or a request fails | [Check credentials](docs/cookbook/credentials.md) |
+| Costs are missing or the remaining allowance looks wrong | [Reconcile spending](docs/cookbook/spending.md) |
+| You want to uninstall or clean up leftover credentials | [Remove the plugin cleanly](docs/cookbook/removal.md) |
+
+## How it works
+
+Use Paseo 0.21.0 or newer on the daemon and clients, a Unix daemon host with symlinks, and the built-in `codex` provider with standard local session storage. This plugin adapts Paseo Claude Auth Switch to Codex. It switches between the host's normal login and API keys. It does not manage multiple ChatGPT accounts.
+
+Each agent remembers its own selection. Switching checks the agent is idle, saves its choice and reloads that agent. It sends no prompt. Choose a model separately in Paseo. A failed reload restores the saved choice. A subsequent model request can still fail if the key lacks access.
+
+### Configure API key files
+
+Choose **Add API key**, enter a unique name and an absolute or `~/` path on the daemon host, then **Save changes**. Keep at least one entry. Select **Use API key: Work** to use a key named Work. A remote phone or computer only needs access to Paseo.
+
+Renaming or reordering preserves the entry ID. Editing its path or replacing its file takes effect at the next launch. Removing an entry leaves its file in place and blocks affected sessions from reopening in that mode. Select another key or ChatGPT to recover.
+
+### API spending and monthly budgets
+
+Set a USD allowance, reset day, local time and time zone per key. A short month uses its last day when necessary. **Reset cycle spend now** keeps earlier history and the next scheduled rollover. Unused allowance expires.
+
+Paseo may report tokens without dollar costs. The plugin only adds reported USD amounts and manual corrections. It cannot see other hosts, query OpenAI billing or enforce spending caps. Entries sharing a key or organization have separate ledgers. [Reconcile spending](docs/cookbook/spending.md) before relying on a balance.
+
+### Credentials and state
+
+Untouched sessions keep their original environment. ChatGPT mode restores that environment. API mode uses a separate `CODEX_HOME` per agent. The plugin copies the host's configuration, selects file credentials and shares the session directories, session index, skills, prompts and instructions through symlinks. The SQLite directory is shared. Custom endpoints, forced logins and nonstandard history paths can change the result. Check the destination before using a real key.
+
+The daemon keeps the following files under `$PASEO_HOME/codex-auth`, normally `~/.paseo/codex-auth`.
+
+| Path | Contents |
+| --- | --- |
+| `modes.json` | Agent IDs and saved choices |
+| `spending.json` | Local usage, budget corrections and cycle history |
+| `homes/` | Per-agent directories with copied configuration, links and a temporary plaintext `auth.json` |
+
+The credential copy has mode 0600. The plugin tries to remove it on agent close or return to normal login. Crashes can leave copies. Protect these directories and backups. The normal Codex login file stays untouched. Settings hold names, paths and budgets. The picker receives IDs and names. Only use trusted hosts, clients and projects.
 
 ## Development
 
-Install dependencies and run the type and unit checks.
+Use Node.js 24. Paseo supplies the runtime SDK. To run the checks locally, install the locked development dependencies.
 
 ```bash
-npm ci
+npm ci --ignore-scripts
 npm run typecheck
 npm test
 ```
 
-Run the local app-server smoke test with a synthetic key and temporary home. It sends no prompt.
+With Codex on PATH, check API login detection, file permissions and shared session paths using a temporary home and a synthetic key. This sends no prompt.
 
 ```bash
 npm run test:codex
 ```
+
+After editing an installed checkout, typecheck before reloading it and confirm the status is running.
+
+```bash
+npm run typecheck
+paseo plugin reload codex-auth
+paseo plugin ls codex-auth
+```
+
+### Recreate the previews
+
+Install the matching Chromium build once for Playwright.
+
+```bash
+npx playwright install chromium
+```
+
+Render the listing images and exercise menu switching, editing, budget corrections and compact layouts with demo data.
+
+```bash
+npm run screenshots
+```
+
+Inspect `assets/` and `dist/preview/spending-compact.png`. A preview cannot verify a live model request.
+
+## Releasing
+
+The repository is private. Use a local checkout until a release is available. See the [changelog](CHANGELOG.md) and [release procedure](docs/releasing.md) for checks, tags, verified archives and eventual registry submission.
+
+## Layout
+
+| Location | Responsibility |
+| --- | --- |
+| `index.client.tsx`, `client/` | Session menu, sidebar and settings |
+| `index.server.ts`, `server/` | Launch hook, selection rollback, isolated homes and spending |
+| `shared/` | RPC contracts, settings validation and billing cycles |
+| `tools/`, `test*.mjs` | Browser previews, release checks and tests |
+| [Overview](OVERVIEW.md), [maintainer notes](AGENTS.md) | Listing copy and maintenance rules |

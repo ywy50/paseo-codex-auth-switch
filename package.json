@@ -6,11 +6,15 @@
   "devDependencies": {
     "@getpaseo/client": "0.15.1",
     "@getpaseo/plugin": "0.15.1",
+    "@playwright/test": "^1.65.1",
     "@tanstack/react-query": "^5.108.7",
     "@types/node": "^22",
     "@types/react": "^19.3.0",
+    "esbuild": "^0.28.2",
     "react": "^19.1.0",
+    "react-dom": "^19.1.0",
     "react-native": "^0.81.5",
+    "react-native-web": "^0.21.2",
     "tsx": "^4.23.15",
     "typescript": "^5.9",
     "zod": "^4"
@@ -19,8 +23,9 @@
   "license": "MIT",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test test.mjs test-client.mjs test-spending.mjs",
-    "test:codex": "node --import tsx --test test-codex.mjs"
+    "test": "node --import tsx --test test.mjs test-client.mjs test-spending.mjs test-release.mjs test-docs.mjs",
+    "test:codex": "node --import tsx --test test-codex.mjs",
+    "screenshots": "node tools/screenshots.mjs"
   },
   "files": [
     "paseo-plugin.json",
@@ -31,6 +36,9 @@
     "shared/",
     "server/",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "assets/",
+    "docs/",
+    "CHANGELOG.md"
   ]
 }
