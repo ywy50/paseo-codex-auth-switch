@@ -1,0 +1,8 @@
+{
+  "id": "codex-auth",
+  "name": "Codex Auth Switch",
+  "description": "Switch existing Paseo Codex sessions between your ChatGPT login and multiple named API key files.",
+  "requirements": {
+    "paseo": ">=0.21.0"
+  }
+}
