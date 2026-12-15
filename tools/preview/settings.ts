@@ -86,6 +86,11 @@ export function useSettings(definition: {
       ],
     }),
   );
+  useEffect(() => {
+    const update = (event: Event) => setValues(definition.schema.parse((event as CustomEvent).detail));
+    window.addEventListener("preview-settings", update);
+    return () => window.removeEventListener("preview-settings", update);
+  }, [definition]);
   return {
     status: "ready",
     values,

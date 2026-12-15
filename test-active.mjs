@@ -223,3 +223,92 @@ test("compact caption matches legacy full menu across edits, removals and multip
   off();
   full();
 });
+
+test("batched priced turns preserve SQL rounding and immutable rows at precision boundaries", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "dashboard-money-"));
+  const now = Date.UTC(2026, 11, 15);
+  const ledger = new SpendingLedger(root, () => now);
+  const cold = new SpendingLedger(root, () => now);
+  t.after(async () => {
+    ledger.close();
+    cold.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const files = structuredClone(keys);
+  files[0].priorSpend = {
+    at: now - 50,
+    earlierUsd: 0.1234567895,
+    cycleUsd: 0.0000000005,
+  };
+  const samples = [0.000000001, 0.0000000005, 99999.99].map((costUsd, i) => ({
+    agentId: "a" + i,
+    keyId: files[i].id,
+    eventId: "old" + i,
+    at: now - 30,
+    hasCounter: true,
+    costUsd,
+  }));
+  await writeFile(
+    join(root, "spending.json"),
+    JSON.stringify({
+      version: 1,
+      bindings: {},
+      samples,
+      resets: {},
+      corrections: [{ keyId: files[0].id, at: now - 20, delta: 0.0000000005 }],
+    })
+  );
+  for (let i = 0; i < files.length; i++)
+    await ledger.bind("a" + i, files[i].id, true);
+  const report = () => ledger.summary(files, false, "fixed");
+  const original = await report();
+  const saved = structuredClone(original);
+  for (let i = 1; i <= 360; i++) {
+    const j = i % 3;
+    await ledger.observe("a" + j, "n" + i, i * 0.123456789, now - (i % 71));
+    if (i % 12 === 0) {
+      assert.deepEqual(
+        await report(),
+        await cold.summary(files, false, String(i))
+      );
+      assert.deepEqual(original, saved);
+    }
+  }
+  const before = await report();
+  await ledger.setCycleSpend(files[1], 9.99);
+  const edited = await report();
+  assert.equal(before.keys[0], edited.keys[0]);
+  assert.deepEqual(edited, await cold.summary(files, false, "edit"));
+  await ledger.reset(files[2].id);
+  assert.equal((await report()).keys[1], edited.keys[1]);
+  assert.deepEqual(await report(), await cold.summary(files, false, "reset"));
+});
+
+test("large imports reject every malformed sample field at its original index", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "migration-fields-"));
+  const ledger = new SpendingLedger(root);
+  t.after(async () => {
+    ledger.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const sample = {
+    eventId: "e",
+    agentId: "a",
+    keyId: "default",
+    at: 0,
+    costUsd: null,
+    hasCounter: false,
+  };
+  const samples = Array(1025).fill(sample);
+  for (const field of Object.keys(sample)) {
+    samples[1024] = { ...sample, [field]: {} };
+    await writeFile(
+      join(root, "spending.json"),
+      JSON.stringify({ version: 1, bindings: {}, samples, resets: {} })
+    );
+    await assert.rejects(
+      ledger.flush(),
+      (e) => e.issues[0].path.join(".") === "samples.1024." + field
+    );
+  }
+});

@@ -51,3 +51,22 @@ test("a heading alone cannot be published as release notes", () => {
     /nonempty/
   );
 });
+
+test("release sections require a real date and can only appear once", () => {
+  for (const date of ["later", "2026-02-29", "2026-01-01 draft", ""]) {
+    assert.throws(
+      () =>
+        releaseNotes(
+          "v1.1.0",
+          pkg,
+          lock,
+          changelog.replace("2026-11-13", date)
+        ),
+      /date/
+    );
+  }
+  assert.throws(
+    () => releaseNotes("v1.1.0", pkg, lock, changelog + changelog),
+    /Duplicate/
+  );
+});

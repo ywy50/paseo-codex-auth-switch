@@ -38,8 +38,8 @@ const ledgerSchema = z.object({
   ),
 });
 type Ledger = z.infer<typeof ledgerSchema>;
-// Validate large histories in bounded batches instead of holding a second
-// copy of the entire array. On malformed input use the full schema so error
+// Check large imports in place without copying each validated sample.
+// Use the full schema on failure to preserve the original error
 // paths and the order of validation issues are identical to a small import.
 function parseLegacy(raw: unknown): Ledger {
   if (
@@ -50,24 +50,69 @@ function parseLegacy(raw: unknown): Ledger {
     raw.samples.length > 1024
   ) {
     const samples = raw.samples;
-    for (let i = 0; i < samples.length; i += 1024) {
-      const batch = ledgerSchema.shape.samples.safeParse(
-        samples.slice(i, i + 1024)
-      );
-      if (!batch.success) return ledgerSchema.parse(raw);
+    for (const sample of samples) {
+      if (
+        !sample ||
+        typeof sample.eventId !== "string" ||
+        typeof sample.agentId !== "string" ||
+        typeof sample.keyId !== "string" ||
+        !Number.isFinite(sample.at) ||
+        (sample.costUsd !== null &&
+          (!Number.isFinite(sample.costUsd) || sample.costUsd < 0)) ||
+        typeof sample.hasCounter !== "boolean"
+      )
+        return ledgerSchema.parse(raw);
     }
     return { ...ledgerSchema.parse({ ...raw, samples: [] }), samples };
   }
   return ledgerSchema.parse(raw);
 }
 const money = (value: number) => Math.round(value * 1e9) / 1e9;
-// A fresh unpriced turn only changes counts and the earliest timestamp.
-// Paid turns and replacements use SQL to preserve SQLite's exact summation.
-type Unpriced = { first: number; last: number; count: number };
-type Dashboard = {
-  positions: Map<string, number>;
-  dirty: Map<string, Unpriced | null>;
+// Track normalized sample totals separately from corrections and opening
+// balances. The order of the final floating-point additions is significant.
+type Totals = {
+  lifetime: number;
+  cycle: number;
+  lifetimeDelta: number;
+  cycleDelta: number;
+  opening: number;
 };
+type Tracked = {
+  index: number;
+  start: number;
+  first: number;
+  last: number;
+  priced: boolean;
+  firstChanged: boolean;
+  missing: number;
+  measured: boolean;
+  totals?: Totals;
+  reload: boolean;
+};
+type Dashboard = {
+  tracked: Map<string, Tracked>;
+  dirty: Set<Tracked>;
+};
+// One unit here is 1e-9 USD. Stay well below the point where rounding
+// a compensated SQL sum to that precision could lose a unit. Larger or
+// higher-precision histories always use the original SQL aggregation.
+const maxTrackedUsd = 100_000;
+
+function amounts(key: KeyFile, totals: Totals) {
+  const cycleUsd = money(totals.cycle + totals.opening + totals.cycleDelta);
+  const allowance = key.budget.allowanceUsd;
+  return {
+    lifetimeUsd: money(
+      totals.lifetime +
+        totals.lifetimeDelta +
+        (key.priorSpend?.earlierUsd ?? 0) +
+        (key.priorSpend?.cycleUsd ?? 0)
+    ),
+    cycleUsd,
+    remainingUsd:
+      allowance === null ? null : money(Math.max(0, allowance - cycleUsd)),
+  };
+}
 type Binding = z.infer<typeof bindingSchema>;
 const schema = `
 CREATE TABLE epochs(epoch TEXT PRIMARY KEY, keyId TEXT, lastTotal REAL);
@@ -205,13 +250,17 @@ export class SpendingLedger {
       const lastTotal = fresh
         ? 0
         : baseline !== undefined && Number.isFinite(baseline) && baseline >= 0
-        ? baseline
-        : prior?.keyId === keyId
-        ? prior.lastTotal
-        : null;
+          ? baseline
+          : prior?.keyId === keyId
+            ? prior.lastTotal
+            : null;
       this.putBinding(agent, { epoch, keyId, lastTotal });
     });
     return epoch;
+  }
+  async resetCounter(agent: string) {
+    const binding = this.current(agent);
+    if (binding?.keyId) await this.bind(agent, binding.keyId);
   }
   async restoreBinding(agent: string, b?: Binding) {
     if (b) this.transaction(() => this.putBinding(agent, b));
@@ -234,7 +283,7 @@ export class SpendingLedger {
       const statement = this.open().prepare(insertSQL(batchSize));
       const values: (string | number | null)[] = new Array(batchSize * 6);
       while (i + batchSize <= samples.length) {
-        for (let n = 0; n < values.length; ) {
+        for (let n = 0; n < values.length;) {
           const s = samples[i++];
           values[n++] = s.eventId;
           values[n++] = s.agentId;
@@ -248,28 +297,39 @@ export class SpendingLedger {
     }
     for (; i < samples.length; i++) this.insert(samples[i]);
   }
-  private sampleChanged(key: string, unpricedAt?: number) {
+  private changedKey(id: string, at?: number, cost: number | null = null) {
     const dashboard = this.cache?.dashboard;
-    if (!dashboard) return this.invalidate();
-    if (dashboard.positions.has(key)) {
-      const previous = dashboard.dirty.get(key);
-      if (unpricedAt === undefined) dashboard.dirty.set(key, null);
-      else if (previous === undefined) {
-        dashboard.dirty.set(key, {
-          first: unpricedAt,
-          last: unpricedAt,
-          count: 1,
-        });
-      } else if (previous) {
-        previous.first = Math.min(previous.first, unpricedAt);
-        previous.last = Math.max(previous.last, unpricedAt);
-        previous.count++;
+    if (!dashboard) this.cache = undefined;
+    else {
+      const item = dashboard.tracked.get(id);
+      if (item && !item.reload) {
+        dashboard.dirty.add(item);
+        const totals = item.totals;
+        if (
+          at === undefined ||
+          !Number.isSafeInteger(at) ||
+          at < item.start ||
+          at > 8640000000000000 ||
+          (cost !== null && (!totals || totals.lifetime + cost > maxTrackedUsd))
+        ) {
+          item.reload = true;
+        } else {
+          if (at < item.first) {
+            item.first = at;
+            item.firstChanged = true;
+          }
+          item.last = Math.max(item.last, at);
+          if (cost === null) item.missing++;
+          else if (totals) {
+            // Both operands were rounded to nine decimals. Renormalize
+            // every addition so errors cannot accumulate over many turns.
+            totals.cycle = money(totals.cycle + cost);
+            totals.lifetime = money(totals.lifetime + cost);
+            item.measured = item.priced = true;
+          }
+        }
       }
     }
-    this.changed();
-  }
-  private invalidate() {
-    this.cache = undefined;
     this.changed();
   }
   async observe(
@@ -281,8 +341,7 @@ export class SpendingLedger {
   ) {
     const binding = expectedEpoch
       ? (this.stmt("SELECT * FROM epochs WHERE epoch=?").get(expectedEpoch) as
-          | Binding
-          | undefined)
+          Binding | undefined)
       : this.current(agentId);
     if (!binding?.keyId) return;
     const keyId = binding.keyId;
@@ -293,7 +352,7 @@ export class SpendingLedger {
     const hasCounter =
       total !== undefined && Number.isFinite(total) && total >= 0;
     if (existing && (existing.counted || !hasCounter)) return;
-    this.transaction(() => {
+    const cost = this.transaction(() => {
       let costUsd = null;
       if (hasCounter) {
         if (binding.lastTotal !== null && total >= binding.lastTotal)
@@ -304,18 +363,18 @@ export class SpendingLedger {
         }
       }
       this.insert({ eventId, agentId, keyId, at, costUsd, hasCounter });
+      return costUsd;
     });
-    this.sampleChanged(
-      keyId,
-      !existing && !hasCounter && Number.isSafeInteger(at) ? at : undefined
-    );
+    if (cost !== null && this.lastSession?.agent === agentId)
+      this.lastSession = undefined;
+    this.changedKey(keyId, existing ? undefined : at, cost);
   }
   async reset(keyId: string) {
     this.stmt(
       `INSERT OR REPLACE INTO resets VALUES(?,?,(SELECT coalesce(max(rowid),0) FROM samples),
      (SELECT coalesce(max(rowid),0) FROM adjustments))`
     ).run(keyId, this.now());
-    this.invalidate();
+    this.changedKey(keyId);
   }
   private adjust(key: string, at: number, delta: number) {
     this.stmt("INSERT INTO adjustments(keyId,at,delta) VALUES(?,?,?)").run(
@@ -331,16 +390,18 @@ export class SpendingLedger {
     this.transaction(() =>
       this.adjust(key.id, now, money(amount - this.row(key, now).cycleUsd))
     );
-    this.invalidate();
+    this.changedKey(key.id);
   }
-  private row(
-    key: KeyFile,
-    now: number,
-    window?: { start: number; end: number }
-  ) {
-    const reset = this.stmt("SELECT * FROM resets WHERE keyId=?").get(key.id);
-    const { start, end } =
-      window ?? cycleWindow(now, key.budget, reset?.at as number | undefined);
+  private row(key: KeyFile, now: number, dashboard?: Dashboard, index = 0) {
+    const reset = this.stmt("SELECT * FROM resets WHERE keyId=? AND at<=?").get(
+      key.id,
+      now
+    );
+    const { start, end } = cycleWindow(
+      now,
+      key.budget,
+      reset?.at as number | undefined
+    );
     const after =
       reset && Number(reset.at) >= start ? Number(reset.sampleId) : 0;
     const stats = this.stmt(
@@ -348,6 +409,7 @@ export class SpendingLedger {
      total(cost) FILTER(WHERE at>=? AND rowid>?) AS cycle,
      count(cost) FILTER(WHERE at>=? AND rowid>?) AS measured,
      count(*) FILTER(WHERE at>=? AND rowid>? AND cost IS NULL) AS missing
+     ${dashboard ? ", count(*) FILTER(WHERE cost != CAST(cost*1e9 + 0.5 AS INTEGER)/1e9) AS extraPrecision" : ""}
      FROM samples WHERE keyId=? AND at<=?`
     ).get(start, after, start, after, start, after, key.id, now)!;
     const delta = this.stmt(
@@ -362,26 +424,39 @@ export class SpendingLedger {
       (!reset || opening.at > Number(reset.at))
         ? opening.cycleUsd
         : 0;
-    const cycleUsd = money(
-      money(Number(stats.cycle)) + openingThisCycle + Number(delta.cycle)
-    );
-    const allowance = key.budget.allowanceUsd;
+    const totals = {
+      lifetime: money(Number(stats.lifetime)),
+      cycle: money(Number(stats.cycle)),
+      lifetimeDelta: Number(delta.lifetime),
+      cycleDelta: Number(delta.cycle),
+      opening: openingThisCycle,
+    };
+    const measuredCycle =
+      delta.cycle !== null || openingThisCycle > 0 || !!stats.measured;
+    if (dashboard) {
+      dashboard.tracked.set(key.id, {
+        index,
+        start,
+        first: stats.first === null ? Infinity : Number(stats.first),
+        last: -Infinity,
+        missing: Number(stats.missing),
+        measured: measuredCycle,
+        totals:
+          !stats.extraPrecision && totals.lifetime <= maxTrackedUsd
+            ? totals
+            : undefined,
+        reload: false,
+        priced: false,
+        firstChanged: false,
+      });
+    }
     return {
       id: key.id,
       name: key.name,
       path: key.path,
-      measuredCycle:
-        delta.cycle !== null || openingThisCycle > 0 || !!stats.measured,
-      lifetimeUsd: money(
-        money(Number(stats.lifetime)) +
-          Number(delta.lifetime) +
-          (opening?.earlierUsd ?? 0) +
-          (opening?.cycleUsd ?? 0)
-      ),
-      cycleUsd,
-      allowanceUsd: allowance,
-      remainingUsd:
-        allowance === null ? null : money(Math.max(0, allowance - cycleUsd)),
+      measuredCycle,
+      ...amounts(key, totals),
+      allowanceUsd: key.budget.allowanceUsd,
       cycleStartsAt: new Date(start).toISOString(),
       resetsAt: new Date(end).toISOString(),
       firstTrackedAt:
@@ -415,35 +490,30 @@ export class SpendingLedger {
         // Never mutate a result already handed to an RPC. Copy the row
         // references once per batch, leaving unchanged rows shared.
         const rows = cached.result.keys.slice();
-        let future = false;
-        for (const [id, delta] of dashboard.dirty) {
-          const index = dashboard.positions.get(id)!;
+        let reloaded = false;
+        for (const item of dashboard.dirty) {
+          const { index, first, last, totals } = item;
           const prior = rows[index];
-          const start = Date.parse(prior.cycleStartsAt);
-          if (
-            delta &&
-            delta.first >= start &&
-            delta.last <= now &&
-            delta.last <= 8640000000000000
-          ) {
+          if (item.reload || last > now) {
+            rows[index] = this.row(keys[index], now, dashboard, index);
+            reloaded = true;
+          } else {
             rows[index] = {
               ...prior,
-              missingSamples: prior.missingSamples + delta.count,
-              firstTrackedAt:
-                prior.firstTrackedAt === null ||
-                delta.first < Date.parse(prior.firstTrackedAt)
-                  ? new Date(delta.first).toISOString()
-                  : prior.firstTrackedAt,
+              ...(item.priced && totals
+                ? amounts(keys[index], totals)
+                : undefined),
+              measuredCycle: item.measured,
+              missingSamples: item.missing,
+              firstTrackedAt: item.firstChanged
+                ? new Date(first).toISOString()
+                : prior.firstTrackedAt,
             };
-          } else {
-            rows[index] = this.row(keys[index], now, {
-              start,
-              end: Date.parse(prior.resetsAt),
-            });
-            future = true;
+            item.firstChanged = item.priced = false;
           }
         }
-        if (future) cached.until = Math.min(cached.until, this.nextSample(now));
+        if (reloaded)
+          cached.until = Math.min(cached.until, this.nextSample(now));
         cached.result = { ...cached.result, keys: rows };
         cached.from = now;
         dashboard.dirty.clear();
@@ -456,7 +526,10 @@ export class SpendingLedger {
         "SELECT agentId,total(cost) AS amount FROM samples WHERE at<=? AND cost IS NOT NULL GROUP BY agentId"
       ).iterate(now))
         sessions[String(s.agentId)] = money(Number(s.amount));
-    const rows = keys.map((key) => this.row(key, now));
+    const dashboard: Dashboard | undefined = includeSessions
+      ? undefined
+      : { tracked: new Map(), dirty: new Set() };
+    const rows = keys.map((key, index) => this.row(key, now, dashboard, index));
     const result = {
       updatedAt: new Date(now).toISOString(),
       keys: rows,
@@ -464,31 +537,51 @@ export class SpendingLedger {
     };
     let until = this.nextSample(now);
     for (const row of rows) until = Math.min(until, Date.parse(row.resetsAt));
-    const dashboard = includeSessions
-      ? undefined
-      : {
-          positions: new Map(keys.map((key, index) => [key.id, index])),
-          dirty: new Map<string, Unpriced | null>(),
-        };
     this.cache = { signature, from: now, until, result, dashboard };
     return result;
   }
   private nextSample(now: number) {
-    return Number(
-      this.stmt("SELECT min(at) AS at FROM samples WHERE at>?").get(now)?.at ??
-        Infinity
-    );
+    // Clock reversal can put a correction or a manual reset in the future.
+    const next = this.stmt(
+      `SELECT min(at) AS at FROM (
+      SELECT min(at) AS at FROM samples WHERE at>?
+      UNION ALL SELECT min(at) FROM adjustments WHERE at>?
+      UNION ALL SELECT min(at) FROM resets WHERE at>?
+    )`
+    ).get(now, now, now);
+    return Number(next?.at ?? Infinity);
   }
+  // Only retain the last requested agent, regardless of history size.
+  private lastSession?: {
+    agent: string;
+    from: number;
+    until: number;
+    amount: number;
+  };
   session(agent: string) {
+    const now = this.now();
+    const cached = this.lastSession;
+    if (cached?.agent === agent && now >= cached.from && now < cached.until)
+      return cached.amount;
     const row = this.stmt(
-      "SELECT total(cost) AS amount FROM samples WHERE agentId=? AND at<=? AND cost IS NOT NULL"
-    ).get(agent, this.now());
-    return money(Number(row?.amount ?? 0));
+      `SELECT total(cost) AS amount,
+       (SELECT min(at) FROM samples WHERE agentId=? AND at>? AND cost IS NOT NULL) AS next
+       FROM samples WHERE agentId=? AND at<=? AND cost IS NOT NULL`
+    ).get(agent, now, agent, now)!;
+    const amount = money(Number(row.amount));
+    this.lastSession = {
+      agent,
+      from: now,
+      until: Number(row.next ?? Infinity),
+      amount,
+    };
+    return amount;
   }
   async flush() {
     this.open();
   }
   close() {
+    this.lastSession = undefined;
     this.statements.clear();
     this.cache = undefined;
     this.db?.close();

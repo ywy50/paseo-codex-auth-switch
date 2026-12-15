@@ -1,5 +1,69 @@
 # Performance review
 
+## Third review against 3e48f5b
+
+The biggest savings came from keeping priced turns, corrections and resets local to the affected key. Repeated reads of one session reuse its total. Existing databases, picker messages and credential files keep the same formats.
+
+### Measurements
+
+Medians from five alternating runs on Linux with Node.js 24.22.3. Both checkouts used the same scripts, dependencies and memory-backed temporary storage. Each run used 50,000 synthetic samples across 1,000 agents and 20 keys. Both workloads ran in fresh processes.
+
+| Operation | Previous | Current | Change |
+| --- | ---: | ---: | ---: |
+| 200 priced reports with refresh, CPU | 107.43 ms | 24.96 ms | −76.8% |
+| Same reports, sampled peak heap growth | 1,072,416 B | 827,632 B | −22.8% |
+| 200 unpriced reports with refresh, CPU | 24.02 ms | 24.07 ms | +0.2% |
+| Same reports, sampled peak heap growth | 956,664 B | 892,208 B | −6.7% |
+| 100 manual corrections with refresh, CPU | 943.76 ms | 100.22 ms | −89.4% |
+| Same corrections, sampled peak heap growth | 34,438,400 B | 856,072 B | −97.5% |
+| 1,000 repeated reads of one session total, CPU | 16.34 ms | 0.93 ms | −94.3% |
+| Same reads, sampled peak heap growth | 387,136 B | 136,784 B | −64.7% |
+| 1,000 collapsed picker events, decoding CPU | 4.22 ms | 4.18 ms | −0.9% |
+| Same events, retained heap | 151,136 B | 161,648 B | +7.0% |
+| Active benchmark, peak process RSS | 158.50 MiB | 130.03 MiB | −18.0% |
+| Mixed benchmark, CPU | 213.19 ms | 192.43 ms | −9.7% |
+| Mixed benchmark, peak process RSS | 128.95 MiB | 114.98 MiB | −10.8% |
+| Mixed benchmark, legacy import wall time | 118.22 ms | 104.29 ms | −11.8% |
+
+The active benchmark rotates writes and corrections across keys. It measures each phase separately. Corrections are a stress test. Most sessions make far fewer corrections. Heap growth is relative to a collection before each phase, sampled after each dashboard refresh or every 50 session reads. The picker still sends 81,000 bytes and retains all decoded objects for the measurement. Its heap reading increased in this run. Short CPU timings and garbage collection vary between runs. Process RSS includes Node, fixture construction and SQLite. The tests exclude desktop memory, RPC transport and model requests. No workload reached 10,000× in this round.
+
+### Complexity and safeguards
+
+- **Active dashboard.** After an indexed database write, a new in-cycle sample takes constant work to update the affected key. The report copies one reference per key and replaces changed rows. Corrections, resets, replacements, future timestamps and out-of-cycle reports requery the affected key. A rollover, settings change or backwards clock can still rebuild the full report.
+- **Amounts.** Sample totals use the existing nine-decimal precision. Opening balances and corrections stay separate until the final calculation. A priced update uses SQL if historical samples have finer precision or the raw lifetime total would exceed $100,000. This is an internal rounding safeguard. There is no spending limit.
+- **Sessions.** A one-entry cache makes repeated reads of the same session constant time until a priced update, future charge, backwards clock, agent change or close. A cold read scans that agent's indexed costs. The plugin owns its database while running.
+- **Schedules.** At most 64 time zone formatters and 64 monthly windows are cached. Manual resets apply separately to each key. Future corrections and resets expire cached reports at their timestamps.
+- **Migration.** Large histories validate samples in place. Invalid inputs still pass through the full schema for precise error locations. Reading JSON and indexing history still depend on input size.
+
+### Reproduce the third review
+
+With the locked dependencies installed, use the same extended benchmark for both checkouts.
+
+```bash
+baseline=$(mktemp -d) &&
+git archive 3e48f5b | tar -x -C "$baseline" &&
+cp tools/bench-active.mjs "$baseline/tools/" &&
+ln -s "$PWD/node_modules" "$baseline/node_modules"
+```
+
+Compare the current dashboard with 901 fresh reports from the previous implementation. Additional tests cover fractional costs, large balances, immutable reports, time changes and stream recovery.
+
+```bash
+CODEX_BENCH_REFERENCE="$baseline" npm test
+```
+
+Run both workloads five times and compare the median of each measurement.
+
+```bash
+for run in 1 2 3 4 5; do
+  for checkout in "$baseline" "$PWD"; do
+    echo "$run $checkout"
+    node --expose-gc --import tsx "$checkout/tools/bench-active.mjs"
+    node --expose-gc --import tsx "$checkout/tools/bench.mjs"
+  done
+done
+```
+
 ## Second review against 1fd3423
 
 An open dashboard was the largest remaining cost. Every new turn discarded every key's summary, even when only one missing-cost count changed. The earlier benchmark mostly measured repeated reads between writes. This review adds a refresh after **each** write and tests the login label separately from the open menu.
@@ -39,23 +103,26 @@ The dashboard heap measurement samples JavaScript heap usage after each refresh 
 Install the locked dependencies as described in the [README](../README.md). Prepare a temporary copy of the previous version with the same benchmark harness and toolchain.
 
 ```bash
+review=$(mktemp -d) &&
+git archive 3e48f5b | tar -x -C "$review" &&
+ln -s "$PWD/node_modules" "$review/node_modules" &&
 baseline=$(mktemp -d) &&
 git archive 1fd3423 | tar -x -C "$baseline" &&
-cp tools/bench-active.mjs "$baseline/tools/" &&
+cp "$review/tools/bench-active.mjs" "$baseline/tools/" &&
 ln -s "$PWD/node_modules" "$baseline/node_modules"
 ```
 
 In the same shell, compare 901 reports from the current dashboard with fresh SQL results from the previous checkout. The test includes late counters, missing costs, out-of-order and future times, manual resets, corrections, clock reversal, time zones and rollover. Without the environment variable, the regression test compares against uncached results from the current checkout.
 
 ```bash
-CODEX_BENCH_REFERENCE="$baseline" npm test
+CODEX_BENCH_REFERENCE="$baseline" npm --prefix "$review" test
 ```
 
 Alternate both workloads five times to reproduce the measurements.
 
 ```bash
 for run in 1 2 3 4 5; do
-  for checkout in "$baseline" "$PWD"; do
+  for checkout in "$baseline" "$review"; do
     echo "$run $checkout"
     node --expose-gc --import tsx "$checkout/tools/bench-active.mjs"
     node --expose-gc --import tsx "$checkout/tools/bench.mjs"

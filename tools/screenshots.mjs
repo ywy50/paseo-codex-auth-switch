@@ -193,6 +193,24 @@ try {
     await note.scrollIntoViewIfNeeded();
     if (!await note.evaluate(inside)) throw Error("Confirmation clipped at " + width + "x" + height);
   }
+  await page.evaluate(() => sessionStorage.setItem("codex-auth:draft:demo",
+    JSON.stringify({base:"[]", keys:[{}], editing:null})));
+  await page.goto(base + "/?view=settings");
+  await page.getByRole("button", {name: "Edit key and budget for Personal"}).waitFor();
+  const remoteSave = (name) => page.evaluate(name => {
+    window.dispatchEvent(new CustomEvent("preview-settings", {detail: {
+      keyFiles: [{id:"default", name, path:"~/test-key"}]
+    }}));
+  }, name);
+  await remoteSave("Remote");
+  await page.getByRole("button", {name: "Edit key and budget for Remote"}).click();
+  const input = page.getByRole("textbox", {name:"Name in session picker"});
+  await input.fill("Local");
+  await remoteSave("Later");
+  await page.getByText("Host settings changed. Discard this draft to reload.").waitFor();
+  if (await input.inputValue() !== "Local") throw Error("Remote save discarded a local edit");
+  await page.getByRole("button", {name: "Discard changes"}).click();
+  await page.getByRole("button", {name: "Edit key and budget for Later"}).waitFor();
   await page.goto(base + "/icon");
   await page.setViewportSize({ width: 256, height: 256 });
   await page.screenshot({ path: "assets/icon.png", omitBackground: true });

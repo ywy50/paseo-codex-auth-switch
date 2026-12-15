@@ -205,9 +205,11 @@ export default function contribute(server: PluginServerContext) {
       if (agent.provider !== "codex") return;
       const selection = modes.get(agent.id);
       if (!selection || selection === "regular") return;
-      if ((await ledger.binding(agent.id))?.keyId !== selectedKeyId(selection))
-        await ledger.bind(agent.id, selectedKeyId(selection));
-      await monitor.noteTurn(agent.id, turnId);
+      const id = selectedKeyId(selection);
+      const binding = await ledger.binding(agent.id);
+      const epoch =
+        binding?.keyId === id ? binding.epoch : await ledger.bind(agent.id, id);
+      await monitor.noteTurn(agent.id, turnId, epoch);
       await monitor.watch(context.paseo, agent.id);
     }
   );

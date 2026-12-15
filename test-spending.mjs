@@ -357,3 +357,103 @@ test("duplicate events do not wake spending clients", () =>
     assert.equal(pushes, 2);
     ledger.close();
   }));
+
+test("a future correction and reset take effect only as the clock reaches each one", () =>
+  fixture(async (ledger, clock) => {
+    const keys = config();
+    const report = async () => row(await ledger.summary(keys, false, "same"));
+    await ledger.bind("a", "personal", true);
+    await ledger.observe("a", "one", 2);
+    clock.now = "2026-12-08T04:00:02Z";
+    await ledger.setCycleSpend(keys[0], 7);
+    clock.now = "2026-12-08T04:00:04Z";
+    await ledger.reset("personal");
+    clock.now = "2026-12-08T04:00:01Z";
+    assert.equal((await report()).cycleUsd, 2);
+    clock.now = "2026-12-08T04:00:02Z";
+    assert.equal((await report()).cycleUsd, 7);
+    clock.now = "2026-12-08T04:00:04Z";
+    assert.equal((await report()).cycleUsd, 0);
+    ledger.close();
+  }));
+
+test("session reads expire on future costs, replacement, key changes, clock reversal and close", () =>
+  fixture(async (ledger, clock) => {
+    await ledger.bind("a", "personal", true);
+    await ledger.observe("a", "one", 2);
+    await ledger.observe("a", "two", 3, clock.now + 1000);
+    assert.equal(ledger.session("a"), 2);
+    assert.equal(ledger.session("a"), 2);
+    clock.now = "2026-12-08T04:00:01Z";
+    assert.equal(ledger.session("a"), 3);
+    clock.now = "2026-12-08T04:00:00Z";
+    assert.equal(ledger.session("a"), 2);
+    await ledger.bind("a", "work", true);
+    await ledger.observe("a", "three", undefined);
+    assert.equal(ledger.session("a"), 2);
+    await ledger.observe("a", "three", 5);
+    assert.equal(ledger.session("a"), 7);
+    assert.equal(ledger.session("b"), 0);
+    ledger.close();
+    assert.equal(ledger.session("b"), 0);
+    assert.equal(ledger.session("a"), 7);
+    ledger.close();
+  }));
+
+test("a stream reconnect resets the baseline before events and cannot undo a concurrent key switch", () =>
+  fixture(async (ledger, clock) => {
+    let send;
+    const monitor = new SpendMonitor(ledger);
+    await ledger.bind("a", "personal", true);
+    await monitor.watch(
+      {
+        agents: {
+          ref: () => ({
+            timeline: {
+              subscribe(fn) {
+                send = (event) =>
+                  fn({ event, timestamp: new Date(clock.now).toISOString() });
+                return Object.assign(() => {}, { ready: Promise.resolve() });
+              },
+            },
+          }),
+        },
+      },
+      "a"
+    );
+    send({ type: "subscription_restored" });
+    send({ type: "turn_started", turnId: "first" });
+    send({
+      type: "turn_completed",
+      turnId: "first",
+      usage: { totalCostUsd: 99 },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(ledger.session("a"), 0);
+    assert.equal(row(await ledger.summary(config())).missingSamples, 1);
+    send({ type: "subscription_restored" });
+    await ledger.bind("a", "work", true);
+    await monitor.stop();
+    assert.equal((await ledger.binding("a")).keyId, "work");
+    ledger.close();
+  }));
+
+test("schedule cache keeps manual resets separate and handles both DST transitions", () => {
+  const budget = {
+    billingDay: 8,
+    billingTime: "02:30",
+    timeZone: "America/New_York",
+    allowanceUsd: null,
+  };
+  const gap = Date.parse("2026-03-08T07:00:00Z");
+  assert.equal(cycleWindow(gap - 1, budget).end, gap);
+  assert.equal(cycleWindow(gap, budget).start, gap);
+  assert.equal(cycleWindow(gap + 10, budget, gap + 5).start, gap + 5);
+  assert.equal(cycleWindow(gap + 10, budget).start, gap);
+  assert.equal(cycleWindow(gap - 1, budget).end, gap);
+  budget.billingDay = 1;
+  budget.billingTime = "01:30";
+  const fold = Date.parse("2026-11-01T05:30:00Z");
+  assert.equal(cycleWindow(fold - 1, budget).end, fold);
+  assert.equal(cycleWindow(fold + 3600000, budget).start, fold);
+});

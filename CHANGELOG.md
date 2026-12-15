@@ -16,3 +16,12 @@
 - Reuse unchanged home links and configuration, reread keys on launch and stop retaining completed turns.
 - Keep the settings screen usable while editing an incomplete billing time.
 - Refresh only affected budget rows during active use, send smaller login labels to visible tabs and batch large history imports. Existing settings, menus and databases stay compatible.
+- Update priced turns without rescanning normal history, refresh only the corrected or reset key and reuse repeated session totals. [Benchmark results](docs/performance.md) include CPU and memory measurements.
+- Reduce memory use during large imports and reuse monthly schedules across keys.
+
+### Fixed
+
+- Respect the time of manual corrections and resets when the host clock moves backwards.
+- Prevent reconnects from replacing a newer key selection's spending baseline.
+- Keep spending queries separate across hosts. Refresh clean forms after remote changes, protect unsaved edits and skip malformed stored drafts.
+- Reject duplicate release sections and invalid release dates.

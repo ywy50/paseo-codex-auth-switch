@@ -15,7 +15,20 @@ export function releaseNotes(tag, pkg, lock, changelog) {
       "Tag, package.json, and package-lock.json versions must match."
     );
   const sections = changelog.split(/^## /m).slice(1);
-  const section = sections.find((part) => part.startsWith(`[${version}] - `));
+  const prefix = `[${version}] - `;
+  const matches = sections.filter((part) => part.startsWith(prefix));
+  if (matches.length > 1) throw new Error("Duplicate release sections.");
+  const section = matches[0];
+  if (section) {
+    const date = section.split(/\r?\n/, 1)[0].slice(prefix.length);
+    const time = Date.parse(date);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !Number.isFinite(time) ||
+      new Date(time).toISOString().slice(0, 10) !== date
+    )
+      throw new Error("Use a real release date in YYYY-MM-DD format.");
+  }
   const notes = section?.split("\n").slice(1).join("\n").trim();
   if (!notes)
     throw new Error(`CHANGELOG.md needs a nonempty ## [${version}] section.`);

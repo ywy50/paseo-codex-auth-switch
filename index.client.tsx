@@ -21,7 +21,7 @@ export function Sidebar({ currentScreen, openScreen }: PluginSidebarItemProps) {
 
 export function CodexApiScreen(props: Omit<PluginScreenProps, "openScreen">) {
   return (
-    <SpendingScreen {...props}>
+    <SpendingScreen key={props.host?.id} {...props}>
       {(usageForKey, heading) => (
         <SettingsScreen
           heading={heading}

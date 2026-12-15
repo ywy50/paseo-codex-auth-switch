@@ -75,6 +75,50 @@ async function dashboard(costs) {
     peakHeapGrowth: peak - initial,
   });
 }
+async function corrections() {
+  const report = () => ledger.summary(keys, false, "1");
+  await report();
+  global.gc();
+  const initial = process.memoryUsage().heapUsed;
+  let peak = initial;
+  const cpu = process.cpuUsage(),
+    start = performance.now();
+  for (let i = 0; i < 100; i++) {
+    now += 1000;
+    const j = i % keys.length;
+    await ledger.setCycleSpend(keys[j], i + 0.25);
+    const row = (await report()).keys[j];
+    assert.equal(row.cycleUsd, i + 0.25);
+    assert.equal(row.lifetimeUsd, i + 0.25);
+    peak = Math.max(peak, process.memoryUsage().heapUsed);
+  }
+  const elapsed = process.cpuUsage(cpu);
+  console.log("100 corrections", {
+    cpuMs: (elapsed.user + elapsed.system) / 1000,
+    wallMs: performance.now() - start,
+    peakHeapGrowth: peak - initial,
+  });
+}
+function sessions() {
+  // a0 has 50 original charges of $0.01 and ten new $1 charges.
+  assert.equal(ledger.session("a0"), 10.5);
+  global.gc();
+  const initial = process.memoryUsage().heapUsed;
+  let peak = initial;
+  const cpu = process.cpuUsage(),
+    start = performance.now();
+  for (let i = 0; i < 1000; i++) {
+    now += 1000;
+    assert.equal(ledger.session("a0"), 10.5);
+    if (i % 50 === 49) peak = Math.max(peak, process.memoryUsage().heapUsed);
+  }
+  const elapsed = process.cpuUsage(cpu);
+  console.log("1000 session totals", {
+    cpuMs: (elapsed.user + elapsed.system) / 1000,
+    wallMs: performance.now() - start,
+    peakHeapGrowth: peak - initial,
+  });
+}
 async function pills() {
   const handlers = new Map();
   const modes = Object.fromEntries(
@@ -144,6 +188,8 @@ try {
   await dashboard(false);
   await dashboard(true);
   await pills();
+  await corrections();
+  sessions();
   console.log("peak RSS KiB", process.resourceUsage().maxRSS);
 } finally {
   ledger.close();

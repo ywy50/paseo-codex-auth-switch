@@ -2,7 +2,7 @@ import {draftStorage} from "./web";
 import React, { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
-import { cycleWindow } from "../shared/cycles";
+import { cycleWindow, localDateString } from "../shared/cycles";
 import { setCycleSpend } from "../shared/spending";
 import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsInput, SettingsRow } from "@getpaseo/plugin/client/ui";
@@ -23,13 +23,14 @@ function nextResetDate(key: Draft) {
   const day = Number(key.day);
   if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(key.time)) return "";
   if (!Number.isInteger(day) || day < 1 || day > 31) return "";
-  const { end } = cycleWindow(Date.now(), {
-    ...key.budget, billingDay: day, billingTime: key.time || "00:00", timeZone: key.zone,
-  });
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: key.zone, year: "numeric", month: "2-digit", day: "2-digit",
-  }).formatToParts(end);
-  return ["year", "month", "day"].map(type => parts.find(part => part.type === type)?.value).join("-");
+  try {
+    const { end } = cycleWindow(Date.now(), {
+      ...key.budget, billingDay: day, billingTime: key.time, timeZone: key.zone,
+    });
+    return localDateString(end, key.zone);
+  } catch {
+    return "";
+  }
 }
 
 function KeyActions({ dangerColor, name, disabled, remove, buttonStyle, buttonText }: {
@@ -49,26 +50,34 @@ function KeyActions({ dangerColor, name, disabled, remove, buttonStyle, buttonTe
   </View>;
 }
 
+let supportedZones: string[] | undefined;
 function ZonePicker({ value, select, colors }: { value: string; select: (zone: string) => void; colors: PluginSurfaceProps["theme"]["colors"] }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [local]=useState(()=>Intl.DateTimeFormat().resolvedOptions().timeZone);
-  const matches=React.useMemo(()=>{
-    if(!open)return [];
-  const catalog = (Intl as typeof Intl & { supportedValuesOf?: (key: "timeZone") => string[] }).supportedValuesOf?.("timeZone") ?? [];
-  const query = search.trim();
-  const zones = new Set([local, value, "UTC", ...catalog]);
-  if (query) {
-    try { zones.add(new Intl.DateTimeFormat("en", { timeZone: query }).resolvedOptions().timeZone); } catch { /* Partial search. */ }
-  }
-  const needle = query.toLowerCase().replaceAll("_", " ");
-  const matches:string[]=[];
-  for(const zone of zones){
-    if(!needle || zone.toLowerCase().replaceAll("_", " ").includes(needle))matches.push(zone);
-    if(matches.length===8)break;
-  }
-  return matches;
-  },[local,open,value,search]);
+  const zones = React.useMemo(() => {
+    if (!open) return [];
+    supportedZones ??= (Intl as typeof Intl & {
+      supportedValuesOf?: (key: "timeZone") => string[];
+    }).supportedValuesOf?.("timeZone") ?? [];
+    return [...new Set([local, value, "UTC", ...supportedZones])];
+  }, [local, open, value]);
+  const matches = React.useMemo(() => {
+    const query = search.trim();
+    if (!query) return zones.slice(0, 8);
+    const needle = query.toLowerCase().replaceAll("_", " ");
+    const matches: string[] = [];
+    const includes = (zone: string) => zone.toLowerCase().replaceAll("_", " ").includes(needle);
+    for (const zone of zones) {
+      if (includes(zone)) matches.push(zone);
+      if (matches.length === 8) return matches;
+    }
+    try {
+      const zone = new Intl.DateTimeFormat("en", { timeZone: query }).resolvedOptions().timeZone;
+      if (includes(zone) && !matches.includes(zone)) matches.push(zone);
+    } catch { /* Partial search. */ }
+    return matches;
+  }, [zones, search]);
   const label = { color: colors.foreground, fontSize: 13 };
   const border = { borderWidth: 1, borderColor: colors.border, borderRadius: 6 };
   return <SettingsRow label="Billing cycle time zone">
@@ -95,6 +104,24 @@ function ZonePicker({ value, select, colors }: { value: string; select: (zone: s
 
 type PendingSettings = { keys: Draft[]; editing: string | null; base: string };
 const pendingSettings = new Map<string, PendingSettings>();
+
+// Unfinished fields are valid drafts, including empty names and paths.
+// Ignore incompatible storage shapes before rendering the editor.
+function readPending(cacheKey: string): PendingSettings | undefined {
+  try {
+    const value = JSON.parse(draftStorage()?.getItem(cacheKey) || "null");
+    if (typeof value?.base !== "string" ||
+        !(value.editing === null || typeof value.editing === "string") ||
+        !Array.isArray(value.keys) ||
+        !value.keys.every((key: Draft) =>
+          key && key.budget && typeof key.budget === "object" &&
+          [key.id, key.name, key.path, key.amount, key.day, key.time, key.zone].every(v => typeof v === "string") &&
+          (key.spend === undefined || typeof key.spend === "string"))) return;
+    return value;
+  } catch {
+    return;
+  }
+}
 
 export function SettingsScreen({ host, theme, layout, embedded, heading, usageForKey }: PluginSurfaceProps & { heading?: React.ReactNode; embedded?: boolean; usageForKey?: (id: string, editing: boolean, spend: string | undefined, onSpend: (value: string) => void) => React.ReactNode }) {
   const colors = theme.colors;
@@ -128,20 +155,33 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
   const base = React.useMemo(()=>JSON.stringify(current),[current]);
   const savedDraft=React.useMemo(()=>JSON.stringify(current?.map(draft)),[current]);
   const [loaded, setLoaded] = useState("");
+  const [cleanDraft, setCleanDraft] = useState<string>();
   const [original, setOriginal] = useState("");
   useEffect(() => {
     if (!current || loaded === cacheKey) return;
-    let pending = pendingSettings.get(cacheKey);
-    if (!pending) {
-      try { pending = JSON.parse(draftStorage()?.getItem(cacheKey) || "null"); } catch {}
-    }
+    const pending = pendingSettings.get(cacheKey) ?? readPending(cacheKey);
+    setCleanDraft(savedDraft);
     setKeys(pending?.keys ?? current.map(draft));
     setEditing(pending?.editing ?? null);
     setOriginal(pending?.base ?? base);
     setLoaded(cacheKey);
-  }, [current, loaded, cacheKey, base]);
+  }, [current, loaded, cacheKey, base, savedDraft]);
   const draftText=React.useMemo(()=>JSON.stringify(keys),[keys]);
-  const dirty = loaded === cacheKey && draftText !== savedDraft;
+  // A remote save should update a clean form. Only a real local edit
+  // should create a conflict or be written back as a pending draft.
+  const dirty = loaded === cacheKey && draftText !== savedDraft &&
+    (original === base || draftText !== cleanDraft);
+  useEffect(() => {
+    if (!current || loaded !== cacheKey || dirty || applying) return;
+    setCleanDraft(savedDraft);
+    if (original !== base) {
+      setOriginal(base);
+      if (draftText !== savedDraft) {
+        setKeys(current.map(draft));
+        setEditing(null);
+      }
+    }
+  }, [current, loaded, cacheKey, dirty, applying, original, base, draftText, savedDraft]);
   function clearDraft() {
     pendingSettings.delete(cacheKey);
     try { draftStorage()?.removeItem(cacheKey); } catch {}
@@ -199,7 +239,7 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
             accessibilityRole="button"
             disabled={!dirty || applying || settings.saving}
             onPress={() => {
-              clearDraft(); setOriginal(base); if (current) setKeys(current.map(draft));
+              clearDraft(); setFailure(""); setOriginal(base); if (current) setKeys(current.map(draft));
               setSaved(null);
               setEditing(null);
             }}
@@ -227,7 +267,7 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
                   await correct({keyId: key.id, amount: Number(key.spend)});
                   setKeys(previous => previous.map(item => item.id === key.id ? {...item, spend: undefined} : item));
                 }
-                await queries.invalidateQueries({queryKey: ["codex-spending"]});
+                await queries.invalidateQueries({queryKey: ["codex-spending", host?.id]});
                 clearDraft();
                 setKeys(next.map(draft));
                 setSaved(next.some(key => key.id === editing) ? editing : "removed:key");

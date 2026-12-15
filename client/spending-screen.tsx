@@ -7,6 +7,7 @@ import { spending, newCycle, usd, type SpendingState } from "../shared/spending"
 
 export function SpendingScreen({
   theme,
+  host,
   params,
   children,
 }: Omit<PluginScreenProps,"openScreen"> & { children: (usageForKey: (id: string, editing: boolean, spend: string | undefined, onSpend: (value: string) => void) => React.ReactNode, heading: React.ReactNode) => React.ReactNode }) {
@@ -17,10 +18,10 @@ export function SpendingScreen({
   const [details, setDetails] = useState<Record<string, boolean>>({});
   const [confirm, setConfirm] = useState<string | null>(null);
   const stream=useSubscription(spendingChanged,{},()=>{
-    void queryClient.invalidateQueries({queryKey:["codex-spending"]});
+    void queryClient.invalidateQueries({queryKey:["codex-spending", host?.id]});
   });
   const query = useQuery({
-    queryKey: ["codex-spending",params.agentId],
+    queryKey: ["codex-spending", host?.id, params.agentId],
     queryFn: () => read({agentId:params.agentId}),
     refetchInterval: query=>{
       if(stream.status==="error"||stream.status==="closed")return 30000;
@@ -30,12 +31,12 @@ export function SpendingScreen({
       return Math.max(1000,Math.min(2147483647,end-Date.now()+100));
     },
   });
-  const byId=React.useMemo(()=>new Map(query.data?.keys.map(key=>[key.id,key])),[query.data]);
+  const byId=React.useMemo(()=>new Map(query.data?.keys.map(key=>[key.id,key])),[query.data?.keys]);
   const change = useMutation({
     mutationFn: (keyId: string) => reset({ keyId }),
     onSuccess: async () => {
       setConfirm(null);
-      await queryClient.invalidateQueries({ queryKey: ["codex-spending"] });
+      await queryClient.invalidateQueries({ queryKey: ["codex-spending", host?.id] });
     },
   });
   const action = {
@@ -82,10 +83,10 @@ export function SpendingScreen({
             <View style={{height: "100%", borderRadius: 3, width: `${Math.min(100, percent)}%`, backgroundColor: percent > 90 ? colors.statusDanger : percent >= 70 ? colors.statusWarning : colors.foregroundMuted}} />
           </View>
         </View>}
-        <Pressable accessibilityRole="button" accessibilityLabel="Tracking details" accessibilityState={{ expanded: !!details[key.id] }} hitSlop={8} style={{ alignSelf: "flex-start" }} onPress={() => setDetails((current) => ({ ...current, [key.id]: !current[key.id] }))}>
-          <Text style={{ color: colors.foreground, fontSize: 13 }}>{!!details[key.id] ? "▾" : "▸"}  Tracking details{key.missingSamples > 0 ? ` · ${key.missingSamples} turn${key.missingSamples === 1 ? "" : "s"} without a cost` : ""}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Tracking details" accessibilityState={{ expanded: details[key.id] === true }} hitSlop={8} style={{ alignSelf: "flex-start" }} onPress={() => setDetails((current) => ({ ...current, [key.id]: current[key.id] !== true }))}>
+          <Text style={{ color: colors.foreground, fontSize: 13 }}>{details[key.id] === true ? "▾" : "▸"}  Tracking details{key.missingSamples > 0 ? ` · ${key.missingSamples} turn${key.missingSamples === 1 ? "" : "s"} without a cost` : ""}</Text>
         </Pressable>
-        {details[key.id] ? (
+        {details[key.id] === true ? (
           <View style={{ gap: 4 }}>
             <Text style={muted}>All time: {usd(key.lifetimeUsd)} recorded</Text>
             <Text style={muted}>Cycle started {new Date(key.cycleStartsAt).toLocaleString()}. Next rollover {new Date(key.resetsAt).toLocaleString()}.</Text>

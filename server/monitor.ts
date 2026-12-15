@@ -8,17 +8,18 @@ export class SpendMonitor {
   // its terminal usage arrives or the next turn starts.
   private turns = new Map<
     string,
-    { id: string; epoch: Promise<string | undefined> }
+    { id: string; epoch: string | Promise<string | undefined> }
   >();
   private stopped = false;
   private inFlight = new Set<Promise<void>>();
   constructor(private ledger: SpendingLedger) {}
-  async noteTurn(agentId: string, turnId: string | null) {
+  async noteTurn(agentId: string, turnId: string | null, knownEpoch?: string) {
     if (this.stopped || !turnId || this.turns.get(agentId)?.id === turnId)
       return;
-    const epoch = this.ledger.binding(agentId).then((b) => b?.epoch);
+    const epoch =
+      knownEpoch ?? this.ledger.binding(agentId).then((b) => b?.epoch);
     this.turns.set(agentId, { id: turnId, epoch });
-    await epoch;
+    if (!knownEpoch) await epoch;
   }
   async watch(paseo: PaseoApi, agentId: string) {
     if (this.stopped) return;
@@ -60,9 +61,11 @@ export class SpendMonitor {
   private async receive(agentId: string, message: PaseoAgentTimelineEvent) {
     const event = message.event;
     if (event.type === "subscription_restored" || event.type === "error") {
+      // Reset the baseline before the next synchronous timeline event.
+      // An intervening key switch must never be overwritten by a stale read.
+      const reset = this.ledger.resetCounter(agentId);
       if (event.type === "error") await this.close(agentId);
-      const binding = await this.ledger.binding(agentId);
-      if (binding?.keyId) await this.ledger.bind(agentId, binding.keyId);
+      await reset;
       return;
     }
     if (event.type === "turn_started")
