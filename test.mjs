@@ -85,11 +85,99 @@ test("sessions choose independent key files, resume legacy state, and preserve s
         )
       ).OPENAI_API_KEY;
     assert.equal(await apiKey("legacy"), "fake-default-key");
+    keys[1].newChatDefault = true;
+    const create = (id, extra = {}) =>
+      hook({ request: { ...request(id), reason: "create", ...extra } }, ctx);
+    const route = (provider = "codex") =>
+      hooks.get("agent.create.before")({
+        request: {
+          config: {
+            provider,
+            cwd: dir,
+            model: "gpt-5.4",
+            modeId: "old",
+            providerOptions: { old: true },
+          },
+          metadata: { test: true },
+        },
+      });
+    await writeFile(
+      join(dir, "paseo/config.json"),
+      JSON.stringify({ plugins: { "codex-auth": { path: process.cwd() } } })
+    );
+    await writeFile(join(dir, "opencode"), "#!/bin/sh\nexit 1\n", {
+      mode: 0o700,
+    });
+    keys[1].harness = "opencode";
+    assert.equal(await route(), undefined);
+    const pathBefore = process.env.PATH;
+    process.env.PATH = dir + ":" + pathBefore;
+    const inline = await create("inline", { cwd: dir }).finally(() => {
+      process.env.PATH = pathBefore;
+    });
+    assert.equal(inline.provider, "codex");
+    assert.ok(inline.wrap.includes(join(process.cwd(), "server/bridge.mjs")));
+    assert.ok(!JSON.stringify(inline).includes("fake-work-key"));
+    assert.notEqual(await apiKey("inline"), "fake-work-key");
+    for (const harness of ["pi", "omp"]) {
+      keys[1].harness = harness;
+      assert.equal(await route("claude"), undefined);
+      const next = await route();
+      assert.equal(next.config.provider, harness);
+      assert.equal(next.config.model, "openai/gpt-5.4");
+      assert.equal(next.config.modeId, undefined);
+      assert.deepEqual(next.metadata, {
+        "codex-auth.engine": harness,
+        test: true,
+        "codex-auth.route": "work",
+      });
+      const launch = () =>
+        create("routed-" + harness, {
+          provider: harness,
+          metadata: next.metadata,
+        });
+      const started = await launch();
+      assert.ok(!JSON.stringify(started).includes("fake-work-key"));
+      {
+        const { execFileSync } = await import("node:child_process");
+        const path = join(dir, harness);
+        await writeFile(
+          path,
+          '#!/bin/sh\ntest "$OPENAI_API_KEY" = fake-work-key\n',
+          { mode: 0o700 }
+        );
+        const [cmd, ...args] = started.wrap;
+        execFileSync(cmd, [...args, path, harness], { env: {} });
+      }
+    }
+    delete keys[1].harness;
+    const created = await create("from-claude", {
+      labels: { parentAgentId: "claude" },
+    });
+    assert.equal((await handlers.get(state)())["from-claude"], "api:work");
+    assert.ok(!JSON.stringify(created.wrap).includes("fake-work-key"));
+    assert.equal(await open("older"), undefined);
+    assert.equal(await create("history", { purpose: "history" }), undefined);
+    assert.equal(await create("other", { provider: "claude" }), undefined);
+    await assert.rejects(
+      create("conflict", { wrap: ["/bin/false"] }),
+      /launcher/
+    );
+    assert.equal((await handlers.get(state)()).conflict, undefined);
+    delete keys[1].newChatDefault;
+    keys[0].newChatDefault = true;
+    await create("newer");
+    assert.equal((await handlers.get(state)()).newer, "api");
+    assert.equal(await apiKey("from-claude"), "fake-work-key");
+    await select("newer", "regular");
+    assert.equal((await create("newer")).wrap, undefined);
+    delete keys[0].newChatDefault;
+    assert.equal(await create("no-default"), undefined);
     await select("first", "api");
     await select("second", "api:work");
     assert.equal(await apiKey("first"), "fake-default-key");
     assert.equal(await apiKey("second"), "fake-work-key");
-    assert.equal(launches[1].env.KEEP, "yes");
+    assert.equal(launches.at(-1).env.KEEP, "yes");
     await select("first", "api:work");
     assert.equal(launches.at(-1).agentId, "first");
     keys[1] = { ...keys[1], name: "Company", path: join(dir, "work-key") };
@@ -290,4 +378,19 @@ test("subscribers get scoped mode changes, never key paths, and stop cleanly", a
     else process.env.PASEO_HOME = old;
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("settings reject multiple defaults", () => {
+  assert.throws(
+    () =>
+      preferences.schema.parse({
+        keyFiles: ["one", "two"].map((id) => ({
+          id,
+          name: id,
+          path: "~/key",
+          newChatDefault: true,
+        })),
+      }),
+    /only one default/
+  );
 });

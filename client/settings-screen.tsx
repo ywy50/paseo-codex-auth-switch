@@ -5,11 +5,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { cycleWindow, localDateString } from "../shared/cycles";
 import { setCycleSpend } from "../shared/spending";
 import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsInput, SettingsRow } from "@getpaseo/plugin/client/ui";
-import { preferences, defaultKeyFiles, type KeyFile } from "../shared/settings";
+import { SettingsCard, SettingsInput, SettingsRow, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { preferences, harnessOptions, defaultKeyFiles, type KeyFile } from "../shared/settings";
 
 type Draft = KeyFile & { spend?: string; amount: string; day: string; time: string; zone: string };
-const draft = (key: KeyFile): Draft => ({
+const draft = ({newChatDefault, ...key}: KeyFile): Draft => ({
+  ...(newChatDefault ? {newChatDefault} : {}),
   ...key,
   amount:
     key.budget.allowanceUsd === null ? "" : String(key.budget.allowanceUsd),
@@ -315,15 +316,38 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
 
 
       {dirty && !keys.some(key => key.id === editing) && saveControls}
-      {keys.map((key) => (
-        <SettingsCard key={key.id}>
-            <SettingsRow label={key.name.trim() || "New key file"} hint={key.path || "Choose a file on the daemon host"}>
-              <View style={actionRow}>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Edit key and budget for ${key.name}`} accessibilityState={{ expanded: editing === key.id }} style={buttonStyle} onPress={() => setEditing(editing === key.id ? null : key.id)}>
+      {keys.map((key) => {
+        const controls = (
+          <View style={[actionRow, { gap: 16 }, layout.compact && { flexWrap: "nowrap", gap: 8, justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12 }]}>
+              <Pressable aria-checked={!!key.newChatDefault} accessibilityRole="switch" accessibilityLabel={`Default for new chats: ${key.name || "New key file"}`}
+                accessibilityState={{checked: !!key.newChatDefault, disabled: applying || settings.saving}}
+                disabled={applying || settings.saving}
+                onPress={() => {
+                  setKeys(previous => previous.map(entry => {
+                    if (entry.id === key.id && !entry.newChatDefault) return {newChatDefault: true, ...entry};
+                    if (!entry.newChatDefault) return entry;
+                    const {newChatDefault, ...remaining} = entry;
+                    return remaining;
+                  }));
+                  setSaved(null);
+                }}
+                style={{flexDirection:"row", alignItems:"center", flexShrink:1, gap:8, minHeight:32}}>
+                <Text style={{ color: colors.foregroundMuted, flexShrink:1, fontSize: 12, fontWeight: "400" }}>Default for new chats</Text>
+                <View style={{width:34, height:20, borderRadius:10, padding:3, backgroundColor:key.newChatDefault ? colors.foreground : colors.foregroundMuted}}>
+                  <View style={{width:14, height:14, borderRadius:7, backgroundColor:colors.surface0, alignSelf:key.newChatDefault ? "flex-end" : "flex-start"}}/>
+                </View>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Edit key and budget for ${key.name}`} accessibilityState={{ expanded: editing === key.id }} style={[buttonStyle, { minWidth: 50, minHeight: 32, alignItems: "center", justifyContent: "center", alignSelf: "center" }]} onPress={() => setEditing(editing === key.id ? null : key.id)}>
                 <Text style={buttonText}>{editing === key.id ? "Hide settings" : "Edit"}</Text>
               </Pressable>
               </View>
+        );
+        return (
+        <SettingsCard key={key.id}>
+            <SettingsRow label={key.name.trim() || "New key file"} hint={key.path || "Choose a file on the daemon host"}>
+              {!layout.compact && controls}
             </SettingsRow>
+            {layout.compact && controls}
 
             {usageForKey && <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>{usageForKey(key.id, editing === key.id, key.spend, spend => update(key.id, { spend }))}</View>}
           {saved === key.id && editing !== key.id && (
@@ -338,6 +362,13 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
                 <Text accessibilityRole="header" style={{ color: colors.foreground, fontSize: 14, fontWeight: "600" }}>Session authentication</Text>
               </View>
                   <SettingsInput label="Name in session picker" initialValue={key.name} onChangeText={(name) => update(key.id, { name })} />
+                  <SettingsSelect label="Harness" value={key.harness ?? "codex"} options={harnessOptions}
+                    onValueChange={harness => update(key.id, {harness})} />
+                  <Text style={{color:colors.foregroundMuted,fontSize:12,paddingHorizontal:16}}>
+                    {key.harness === "opencode"
+                      ? "Select this key in a Codex chat. OpenCode asks you for approval in Auto-review mode. Plan is read-only."
+                      : "The default key and harness apply to new Codex requests, including Paseo subagents."}
+                  </Text>
                   <SettingsInput label="API key file on host" initialValue={key.path} onChangeText={(path) => update(key.id, { path })} />
               <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4, borderTopWidth: 1, borderColor: colors.border }}>
                 <Text accessibilityRole="header" style={{ color: colors.foreground, fontSize: 14, fontWeight: "600" }}>Budget and billing cycle</Text>
@@ -356,7 +387,8 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
             </View>
           )}
         </SettingsCard>
-      ))}
+        );
+      })}
         <Pressable style={{ alignSelf: "flex-start" }} accessibilityRole="button" accessibilityLabel="How tracking works" accessibilityState={{ expanded: help }} hitSlop={8} onPress={() => setHelp(!help)}>
           <Text style={{ color: colors.foreground, fontSize: 13 }}>{help ? "▾" : "▸"}  How tracking works</Text>
         </Pressable>
@@ -366,6 +398,7 @@ export function SettingsScreen({ host, theme, layout, embedded, heading, usageFo
             ["What counts as spend?", "Paseo adds up the costs Codex reports for this key on this host. Usage in other apps, on other hosts, or in turns without a reported cost is missing from the total."],
             ["How much is left?", "Paseo subtracts recorded spend from the monthly budget you enter. If multiple keys share one organization budget, give each key its share."],
             ["When does the budget reset?", "Your budget resets in full on the day and time you choose. Unused budget doesn’t carry over. If you choose the 31st, a shorter month resets on its last day."],
+            ["What does the default cover?", "New Codex chats on this host, including agents created by Claude through Paseo. Only one key can be the default. Switch it off and save to restore the host login for new chats. Existing chats keep their choice."],
             ["Which key does a session use?", "The file path is on the machine running Paseo’s daemon. Saving updates the session picker. A running session keeps its current credentials until you reopen it."],
             ["What if I remove a key?", "Paseo keeps its spending history. For sessions using that key, choose another key or ChatGPT login before reopening them."],
           ].map(([question, answer]) => (

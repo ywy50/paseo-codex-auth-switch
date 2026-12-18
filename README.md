@@ -44,7 +44,8 @@ These previews render the plugin's menu and settings with a simulated Paseo host
 | Symptom or task | Guide |
 | --- | --- |
 | Git or archive installation fails, a type dependency is missing, or the plugin ID is taken | [Diagnose a clean installation failure](docs/cookbook/source-install.md) |
-| The picker is missing or switching fails | [Restore the picker and recover a session](docs/cookbook/switching.md) |
+| The picker is missing, switching fails, the harness changes or ZeroSub overrides the selected login | [Restore the picker and recover a session](docs/cookbook/switching.md) |
+| OpenCode stops, reports a turn was already attempted or uses old tool rows | [Refresh the bridge and verify a new turn](docs/cookbook/switching.md#opencode-fails-to-start-or-stops-during-a-turn) |
 | The host uses the wrong login, a key was removed or a request fails | [Check credentials](docs/cookbook/credentials.md) |
 | Costs are missing or the remaining allowance looks wrong | [Reconcile spending](docs/cookbook/spending.md) |
 | Saved selections or spending fail to load | [Recover local state](docs/cookbook/storage.md) |
@@ -57,6 +58,18 @@ Use Paseo 0.21.0 or newer on the daemon and clients, a Unix daemon host with sym
 Each agent remembers its own selection. Switching checks the agent is idle, saves its choice and reloads that agent. It sends no prompt. Choose a model separately in Paseo. A failed reload restores the saved choice. A subsequent model request can still fail if the key lacks access.
 
 ### Configure API key files
+
+Choose **Edit → Harness → OpenCode** and save. In an idle built-in Codex chat select **Use API key: Work · OpenCode** in the key pill. To return, select **Use ChatGPT login** there. The picker reloads the same Codex thread without sending a message. The model menu stays on Codex. If you already switched to a separate **OpenCode API** provider in an older build, follow the [one-time return steps](docs/cookbook/switching.md#return-from-an-older-opencode-api-profile).
+
+The adapter needs `node` and `opencode acp --pure` on the daemon PATH, plus Codex. Tested with Node 24, OpenCode 1.18.35, Codex 0.178.0 and Paseo 0.21.5 on Linux. Codex keeps the thread and connects to a per-agent loopback endpoint using a random local token. OpenCode reads the selected key and sends the conversation context, current prompt, embedded images and tool results to OpenAI. Supported model names, efforts and service tiers depend on the API account. Fast requests priority processing and may cost more.
+
+OpenCode saves its session and tool history under `acp-*` in the agent home. The first prompt starts OpenCode. It stays alive between turns for as long as Paseo keeps the wrapped Codex process open. There is no separate idle timer or polling loop. Closing the provider or switching credentials stops it. Changes to launch settings such as model, speed, tool catalog or permissions can replace it. The next process resumes the saved session when the Codex history matches. If the history diverges or loading fails, the adapter rebuilds context from the Codex transcript. That fallback uses placeholders for prior images and lacks OpenCode's internal tool state.
+
+In Build, the bridge exposes the functions and custom tools that Codex offers for that request. Codex executes the calls with its own sandbox and approval flow. Paseo receives the usual shell output, patches and task updates. Plan and read-only sessions keep OpenCode’s restricted read tools. OpenCode needs a working loopback MCP connection to use Codex tools.
+
+A follow-up during a turn can trigger another model request. The bridge distinguishes new input from a retry and replays a matching stream without running tools again. Codex sends independent reviewer, delegated thread and compaction requests through the bridge directly to OpenAI with the same selected key. Their costs may be missing from OpenCode’s estimate. Pi and Oh My Pi still use Paseo provider handoff and require their respective CLIs.
+
+Use **Default for new chats** beside **Edit**, then **Save changes**. This applies to new Codex agents on this host, including those Claude creates through Paseo. Selecting a key clears the previous default. Turn the switch off and save to return new chats to host-managed login. Existing conversations keep their selection. A missing default key blocks the new API launch.
 
 Choose **Add API key**, enter a unique name and an absolute or `~/` path on the daemon host, then **Save changes**. Keep at least one entry. Select **Use API key: Work** to use a key named Work. A remote phone or computer only needs access to Paseo.
 
@@ -82,7 +95,7 @@ The daemon keeps the following files under `$PASEO_HOME/codex-auth`, normally `~
 
 On upgrade, each database imports its matching JSON file once, on first use. Original files remain unchanged. Older builds read only the original JSON, so a downgrade will miss newer selections and spending. See [Recover local state](docs/cookbook/storage.md) before restoring a backup.
 
-The credential copy has mode 0600. The plugin tries to remove it on agent close or return to normal login. Crashes can leave copies. Protect these directories and backups. The normal Codex login file stays untouched. Settings hold names, paths and budgets. The picker receives IDs and names. Settings and spending screens also receive file paths and budget data. The plugin never returns the key contents to the picker. Only use trusted hosts, clients and projects.
+For direct Codex API access, the credential copy has mode 0600. For the OpenCode bridge, this file contains a random local token and OpenCode reads the selected key from its original file. The plugin tries to remove it on agent close or return to normal login. Crashes can leave copies. Protect these directories and backups. The normal Codex login file stays untouched. Settings hold names, paths and budgets. The picker receives IDs and names. Settings and spending screens also receive file paths and budget data. The plugin never returns the key contents to the picker. Only use trusted hosts, clients and projects.
 
 ## Development
 
@@ -145,12 +158,12 @@ Inspect `assets/` and `dist/preview/spending-compact.png`. A preview cannot veri
 
 ## Release archives
 
-For v0.1.1, download the source archive and its SHA-256 checksum from GitHub Releases. In the download directory, verify the archive and extract it before following the quick start. Keep the extracted folder in a permanent location on the daemon host.
+For v0.2.0, download the source archive and its SHA-256 checksum from GitHub Releases. In the download directory, verify the archive and extract it before following the quick start. Keep the extracted folder in a permanent location on the daemon host.
 
 ```bash
-sha256sum -c paseo-codex-auth-switch-v0.1.1.tar.gz.sha256 &&
-tar -xzf paseo-codex-auth-switch-v0.1.1.tar.gz &&
-cd paseo-codex-auth-switch-v0.1.1
+sha256sum -c paseo-codex-auth-switch-v0.2.0.tar.gz.sha256 &&
+tar -xzf paseo-codex-auth-switch-v0.2.0.tar.gz &&
+cd paseo-codex-auth-switch-v0.2.0
 ```
 
 ## Releasing

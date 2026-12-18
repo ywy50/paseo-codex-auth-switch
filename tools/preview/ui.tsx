@@ -21,7 +21,7 @@ export function Icon({
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      {name === "KeyRound" ? (
+      {name === "Plus" ? <path d="M12 5v14M5 12h14"/> : name === "KeyRound" ? (
         <>
           <circle cx="16" cy="8" r="5" />
           <path d="m12.5 11.5-9 9H1v-3l3-3h3v-3l2-2" />
@@ -141,3 +141,13 @@ export function SettingsSelect({
   );
 }
 export { ScrollView } from "react-native";
+
+export function ComposerPill({title,label,onPress}:any) {
+  return <button className="pill" aria-label={title} onClick={onPress}>{label}</button>
+}
+export function Toggle({title,value,onValueChange}:any) {
+  return <button aria-pressed={value} onClick={()=>onValueChange({value:!value})}>{title}</button>
+}
+export function Select({title,value,options,onValueChange}:any) {
+  return <SettingsSelect label={title} value={value} options={options} onValueChange={value=>onValueChange({value})}/>
+}

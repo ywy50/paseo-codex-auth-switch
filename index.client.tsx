@@ -1,3 +1,4 @@
+import { HarnessControls } from "./client/composer";
 import React from "react";
 import type {
   PluginClientContext,
@@ -52,7 +53,9 @@ export default function contribute(client: PluginClientContext) {
     Component: Sidebar,
   });
   const stopControls = contributePicker(client);
+  const stopComposer = client.addComposerItem({ id: "harness-controls", Component: HarnessControls });
   return () => {
+    stopComposer();
     stopControls();
     stopSidebar();
     stopScreen();

@@ -1,5 +1,6 @@
 import type { PluginHookContext } from "@getpaseo/plugin/server";
 import type { SpendingLedger } from "./spending";
+import { readFileSync } from "node:fs";
 
 // Git and archive installs only have the plugin SDK available. Paseo
 // resolves even type-only imports while checking plugin boundaries.
@@ -11,6 +12,21 @@ type PaseoAgentTimelineEvent = Parameters<TimelineHandler>[0];
 type Watch = { stop: () => void; ready: Promise<void> };
 export class SpendMonitor {
   private watchers = new Map<string, Watch>();
+  private costs = new Map<string, { path: string; last: number }>();
+  trackOpenCode(agentId: string, path: string) {
+    this.costs.set(agentId, { path, last: 0 });
+  }
+  private nextCost(agentId: string) {
+    const counter = this.costs.get(agentId);
+    if (!counter) return;
+    try {
+      const value = Number(readFileSync(counter.path, "utf8"));
+      if (Number.isFinite(value) && value > counter.last)
+        return (counter.last = value);
+    } catch {
+      /* No price reported for this turn. */
+    }
+  }
   // Paseo runs one turn at a time per agent. Keep the latest fallback until
   // its terminal usage arrives or the next turn starts.
   private turns = new Map<
@@ -93,7 +109,10 @@ export class SpendMonitor {
     await this.ledger.observe(
       agentId,
       turn.id,
-      event.type === "turn_completed" ? event.usage?.totalCostUsd : undefined,
+      this.nextCost(agentId) ??
+        (event.type === "turn_completed"
+          ? event.usage?.totalCostUsd
+          : undefined),
       Number.isFinite(at) ? at : Date.now(),
       epoch
     );
@@ -103,9 +122,16 @@ export class SpendMonitor {
     if (!turn || turn.id !== turnId) return;
     const epoch = await turn.epoch;
     if (epoch)
-      await this.ledger.observe(agentId, turn.id, undefined, Date.now(), epoch);
+      await this.ledger.observe(
+        agentId,
+        turn.id,
+        this.nextCost(agentId),
+        Date.now(),
+        epoch
+      );
   }
   async close(agentId: string) {
+    this.costs.delete(agentId);
     const watch = this.watchers.get(agentId);
     this.watchers.delete(agentId);
     this.turns.delete(agentId);

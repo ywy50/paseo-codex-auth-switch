@@ -1,3 +1,4 @@
+import { HarnessControls } from "../../client/composer";
 import { contributePicker } from "../../client/picker";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -48,6 +49,7 @@ function PreviewPill() {
   return (
     <div className="pill-anchor">
       {Item}
+      {new URLSearchParams(location.search).has("routed") && <HarnessControls />}
       {new URLSearchParams(location.search).has("duplicate") && <>{Item}</>}
       {open && menu && (
         <div role="menu" className="menu">
