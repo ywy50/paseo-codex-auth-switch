@@ -56,6 +56,12 @@ When Codex is installed, run the extended check before release. It creates one i
 PASEO_TEST_SWITCH=1 npm run check:install
 ```
 
+With OpenCode installed and its startup dependencies available, also test the default harness. The disposable agent must remain on Codex with the selected OpenCode key.
+
+```bash
+PASEO_TEST_SWITCH=1 PASEO_TEST_OPENCODE=1 npm run check:install
+```
+
 Record the SHA printed by the check. Require `codex-auth` to reach `running` without errors. A working development checkout can mask unresolved type imports. If installation fails, follow [the source installation runbook](cookbook/source-install.md), commit the fix and retest. Both Checks and the read-only Release job repeat this installation on the checked-out commit.
 
 ## Tag the verified commit
@@ -155,3 +161,9 @@ After verifying the public archive, open [Submit a plugin](https://github.com/ge
 5. Confirm the bot opens a review PR for the intended commit. Follow [Paseo's review policy](https://github.com/getpaseo/plugins/blob/main/REVIEW.md). Reply on the review PR when asked for changes. Submit each new Git release for review and link any superseded submission.
 
 Keep installation commands out of [OVERVIEW.md](../OVERVIEW.md). After approval, confirm the published listing and its pinned revision before adding the registry install command to the README.
+
+## Standalone bridge integration test
+
+Run `npm run typecheck` then `node tools/check-bridge.mjs` from the working tree on Linux with Paseo, Codex, Node and OpenCode installed. The test copies the OpenCode model cache and installed plugin dependencies from `~/.cache/opencode` and `~/.config/opencode` to a disposable home. It uses synthetic credentials, a private daemon socket and loopback Responses endpoints. It does not replace the clean Git archive check.
+
+The test checks that OpenCode stays alive across prompts, queued messages and steering during a tool call, then exits on a credential switch. It compares shell and edit rows against regular Codex, disconnects and reconnects the client during a turn, verifies steering and checks that a bridge revision takes effect after plugin reload. It exercises native task progress, Auto-review with a synthetic reviewer response, picker switching in both directions, default routing, Plan, effort and speed, permission approval and denial, cost observation, migration of an older profile, streaming and interruption. Its endpoint override rejects real keys. Do not infer account billing or subscription eligibility from the synthetic run.

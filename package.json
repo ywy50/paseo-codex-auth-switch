@@ -1,6 +1,6 @@
 {
   "name": "paseo-codex-auth-switch",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "devDependencies": {
@@ -24,7 +24,7 @@
   "license": "MIT",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test test.mjs test-client.mjs test-spending.mjs test-release.mjs test-docs.mjs test-active.mjs",
+    "test": "node --import tsx --test test.mjs test-bridge.mjs test-client.mjs test-spending.mjs test-release.mjs test-docs.mjs test-active.mjs",
     "check:install": "npm run typecheck && bash tools/check-install.sh",
     "test:codex": "node --import tsx --test test-codex.mjs",
     "screenshots": "node tools/screenshots.mjs",

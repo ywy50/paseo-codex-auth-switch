@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { useState, useEffect } from "react";
 const demo = {
   keys: [
@@ -38,6 +39,7 @@ export function demoSpending() {
 }
 export function useRpc(contract: { name: string }) {
   return async (input: { keyId?: string; amount?: number }) => {
+    if(contract.name==="codex-auth.select-speed")return {ok:true};
     if (contract.name === "codex-auth.spending") return demoSpending();
     if (contract.name === "codex-auth.set-cycle-spend") {
       const row = demo.keys.find((key) => key.id === input.keyId)!;
@@ -79,6 +81,7 @@ export function useSettings(definition: {
         {
           id: "work",
           name: "Work",
+          newChatDefault: true,
           path: "~/.secrets/work-codexapi",
           budget: { allowanceUsd: 50, billingDay: 1, timeZone: "UTC" },
         },
@@ -98,7 +101,7 @@ export function useSettings(definition: {
     saving: false,
     saveError: null,
     save: async (next: unknown) => {
-      setValues(next);
+      setValues(z.json().parse(next));
       return true;
     },
   };
@@ -108,10 +111,12 @@ export function useAgent(_: string, select: any) {
   const query = new URLSearchParams(location.search);
   return select({
     provider: query.get("provider") || "codex",
+    metadata: query.has("routed") ? {"codex-auth.route":"work"} : {},
     status: query.get("status") || "idle",
   });
 }
-export function useSubscription() {
+export function useSubscription(contract:any, input:any, send:any) {
+  useEffect(()=>{if(contract.name==="codex-auth.picker")send({selected:"api:work",keys:[{id:"work",name:"Work"}]});},[]);
   return { status: "live" };
 }
 
@@ -123,7 +128,7 @@ export function subscribe(contract: any, input: any, receive: any) {
   const notify = () =>
     receive({
       selected,
-      keys: demo.keys.map(({ id, name }) => ({ id, name })),
+      keys: demo.keys.map(({ id, name }) => ({ id, name, ...(id==='work'?{harness:'opencode',inline:true}:{}) })),
       invalid: false,
     });
   listeners.add(notify);
@@ -133,8 +138,18 @@ export function subscribe(contract: any, input: any, receive: any) {
   });
 }
 export async function rpc(contract: any, input: any) {
+  if(contract.name==="codex-auth.enable-profile")return {provider:"codex-auth-opencode-work",label:"OpenCode API · Work"};
   if (contract.name !== "codex-auth.choose") throw Error("Unexpected RPC");
   selected = input.mode;
   for (const notify of listeners) notify();
   return { ok: true };
 }
+export function useComposer(){
+  const [agent,update]=useState({provider:"opencode",model:"openai/gpt-6.3-astra",mode:"build",thinking:"low",metadata:{"codex-auth.route":"work","codex-auth.controls":"test"}});
+  return {context:"agent",agent,
+    setMetadata:(patch:any)=>update(a=>({...a,metadata:{...a.metadata,...patch}})),
+    setThinking:(thinking:string)=>update(a=>({...a,thinking})),
+    setMode:(mode:string)=>update(a=>({...a,mode})),
+    setModel:(model:string)=>update(a=>({...a,model}))};
+}
+export function usePaseo(){return {providers:{listModels:async()=>({models:[{id:"gpt-6.3-astra",label:"GPT-6.3-Astra",thinkingOptions:[{id:"low",label:"Low"},{id:"high",label:"High"}]}]})}}}

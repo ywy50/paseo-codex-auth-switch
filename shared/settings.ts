@@ -37,8 +37,17 @@ export const budgetSchema = z.object({
     }, "Use an IANA time zone, such as Asia/Singapore or UTC.")
     .default("UTC"),
 });
+export const harnesses = ["codex", "opencode", "pi", "omp"] as const;
+export const harnessOptions = [
+  {value:"codex",label:"Codex"},
+  {value:"opencode",label:"OpenCode"},
+  {value:"pi",label:"Pi"},
+  {value:"omp",label:"Oh My Pi"},
+] as const;
 export const keyFileSchema = z.object({
   id: keyId,
+  harness: z.enum(harnesses).optional(),
+  newChatDefault: z.literal(true).optional(),
   name: z.string().trim().min(1, "Give each key file a name."),
   path: keyPath,
   priorSpend: z.object({
@@ -74,6 +83,8 @@ export const preferences = defineSettings({
         .default(defaultKeyFiles),
     })
     .superRefine(({ keyFiles }, context) => {
+      if (keyFiles.filter(key => key.newChatDefault).length > 1)
+        context.addIssue({code: "custom", path: ["keyFiles"], message: "Choose only one default for new chats."});
       const ids = new Set<string>(),
         names = new Set<string>();
       keyFiles.forEach((key, index) => {

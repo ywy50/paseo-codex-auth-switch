@@ -64,6 +64,13 @@ try {
     throw error;
   });
   const base = `http://127.0.0.1:${server.address().port}`;
+  await page.goto(base+"/?provider=opencode&routed");
+  await page.getByRole("button",{name:"OpenCode · API key: Work"}).waitFor({timeout:4000});
+  await page.getByLabel("Reasoning effort").selectOption("high",{timeout:4000});
+  await page.getByLabel("Select speed").selectOption("flex");
+  const plan=page.getByRole("button",{name:"Toggle plan mode"});
+  await plan.click();
+  if(await plan.getAttribute("aria-pressed")!=="true" || await page.getByLabel("Select speed").inputValue()!=="flex" || await page.getByLabel("Reasoning effort").inputValue()!=="high") throw Error("OpenCode controls diverged");
   await page.goto(base);
   await page.evaluate(() => {
     function simulatedMenu(x, y) {
@@ -120,6 +127,8 @@ try {
     .click();
   await page.getByRole("menuitem", { name: "Use ChatGPT login" }).waitFor();
   await checkSelection(work, login);
+  await page.getByRole("menuitem",{name:"Use API key: Work · OpenCode"}).waitFor();
+  if(await page.getByRole('menuitem',{name:/model menu/}).count())throw Error('Unexpected provider setup');
   await page.locator(".frame").screenshot({ path: "assets/picker.png" });
   await page.getByRole("menuitem", { name: "Use ChatGPT login" }).click();
   await page
@@ -127,9 +136,39 @@ try {
     .filter({ hasText: "Codex: ChatGPT login" })
     .waitFor();
   await page.goto(base + "/?view=settings");
+  const personalDefault = page.getByRole("switch",{name:"Default for new chats: Personal"});
+  const workDefault = page.getByRole("switch",{name:"Default for new chats: Work"});
+  const saveDefault = page.getByRole("button",{name:"Save changes",exact:true});
+  await personalDefault.click();
+  if (!await personalDefault.isChecked() || await workDefault.isChecked()) throw Error("Old default still active");
+  await saveDefault.click();
+  await saveDefault.waitFor({state:"hidden"});
+  if (!await personalDefault.isChecked()) throw Error("Default did not persist");
+  await personalDefault.click();
+  if (await personalDefault.isChecked()) throw Error("Cannot clear the default");
+  await page.getByRole("button",{name:"Discard changes"}).click();
+  if (!await personalDefault.isChecked()) throw Error("Discard lost the default");
+  await personalDefault.click();
+  await saveDefault.click();
+  await saveDefault.waitFor({state:"hidden"});
+  if (await personalDefault.isChecked() || await workDefault.isChecked()) throw Error("Default still set after clearing");
+  await page.goto(base + "/?view=settings");
   await page.getByRole("button", { name: "Edit key and budget for Personal" }).click();
   await page.getByRole("textbox", { name: "API key file on host" }).waitFor();
   await page.locator(".frame").screenshot({ path: "assets/settings.png" });
+  const harness = page.getByLabel("Harness",{exact:true});
+  if ((await harness.locator("option").allTextContents()).join(",") !== "Codex,OpenCode,Pi,Oh My Pi") throw Error("Unexpected harness options");
+  await harness.selectOption("opencode");
+  await page.getByRole("button",{name:"Discard changes"}).click();
+  await page.getByRole("button", { name: "Edit key and budget for Personal" }).click();
+  if(await harness.inputValue()!=="codex") throw Error("Discard failed to restore harness");
+  await harness.selectOption("opencode");
+  await saveDefault.click();
+  await harness.waitFor({state:"hidden"});
+  await page.getByRole("button", { name: "Edit key and budget for Personal" }).click();
+  if (await harness.inputValue()!=="opencode") throw Error("Saved harness was lost");
+  await page.goto(base + "/?view=settings");
+  await page.getByRole("button", { name: "Edit key and budget for Personal" }).click();
   const date = page.getByLabel("Next monthly budget reset date", { exact: true });
   const time = page.getByLabel("Billing cycle start time", { exact: true });
   const saveChanges = page.getByRole("button", {name:"Save changes", exact:true});
@@ -266,6 +305,9 @@ try {
   for (const [width, height] of [[320, 568], [390, 844], [844, 390], [768, 500], [1280, 720], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     await page.goto(base + "/?view=usage" + (width < 600 ? "&compact=1" : ""));
+    const toggleBox = await workDefault.boundingBox();
+    const editBox = await page.getByRole("button", {name:"Edit key and budget for Work"}).boundingBox();
+    if (!toggleBox || !editBox || toggleBox.x + toggleBox.width > editBox.x || Math.abs(toggleBox.y + toggleBox.height / 2 - editBox.y - editBox.height / 2) > 1) throw Error("Default and Edit misaligned at " + width);
     // Give the plugin a bounded host surface so its own scroll view handles short windows.
     await page.addStyleTag({content: ".usage{position:fixed;inset:0;display:flex;flex-direction:column;padding:0;min-height:0;overflow:hidden}"});
     await page.getByRole("button", {name: "Edit key and budget for Work"}).click();

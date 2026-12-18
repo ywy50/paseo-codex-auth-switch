@@ -91,7 +91,7 @@ export function resetFields(
 ) {
   if (Platform.OS !== "web") return null;
   const style = {
-    padding: 6,
+    padding: "6px 3px",
     borderRadius: 5,
     border: "1px solid " + colors.border,
     background: colors.surface2,

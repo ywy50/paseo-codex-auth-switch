@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
+### Changed
+
+- Keep one OpenCode process per open Codex session between prompts, including queued messages. Stop it when the provider closes or the login changes.
+
+- Switch between Codex and OpenCode keys from the authentication picker in the same Codex thread. OpenCode streams replies and tool activity, reports estimated costs, and routes permission requests to Paseo. Build routes commands and edits through native Codex tools and supports Codex Auto-review. Older OpenCode API profiles can retain their key during the one-time return to Codex.
+
+### Added
+
+- Added an isolated, synthetic-only Codex → OpenCode → Codex test (`node tools/check-bridge.mjs`). It exercises the key picker without changing the running daemon.
+
+- Choose Codex, OpenCode, Pi or Oh My Pi under Edit. New Codex requests use the default key’s harness.
+- Choose one default key in the card header for new Codex chats on this host, including agents created through Paseo by Claude. Existing sessions retain their choices.
+
+### Fixed
+
+- Keep the monthly reset date and time on one row in the 320-pixel web settings view.
+
+- Keep the OpenCode session and its tool history when a follow-up arrives while the model is still responding.
+
+- Preserve tool results when steering mid-command. Show filenames and output on Plan reads. Omit old tool images from transcript text so encoded screenshots no longer inflate requests.
+
+- Count only the increase in OpenCode's cumulative cost when resuming a session.
+
+- Allow follow-ups within a running turn, replay interrupted streams, and refresh the bridge after plugin upgrades. Render task updates in Paseo’s task list.
+
+- Preserve the selected credential home at Codex launch when a later plugin changes the environment. Reject conflicting launch wrappers.
+
 ## [0.1.1] - 2026-12-16
 
 ### Changed

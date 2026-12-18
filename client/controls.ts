@@ -1,3 +1,5 @@
+import { enableProfile } from "../shared/rpc";
+
 import type {
   PluginButtonMenuEntry,
   PluginButtonIcon,
@@ -16,6 +18,7 @@ export function label({ selected, keys, single }: PickerState) {
   const id = selectedKeyId(selected);
   const key = keys.find((k) => k.id === id);
   if (!key) return "Codex: API key unavailable";
+  if (key.inline) return "API key · " + key.name + " · OpenCode";
   return (single ?? keys.length === 1) && key.name === "API key"
     ? "Codex: API key"
     : "Codex: API key · " + key.name;
@@ -36,10 +39,13 @@ export function options(
   }
   const choices = [choice("regular", "Use ChatGPT login")];
   for (const key of keys) {
+    if (key.harness && !key.inline && keyMode(key.id) !== selected) continue;
     choices.push(
       choice(
         keyMode(key.id),
-        keys.length === 1 && key.name === "API key"
+        key.inline
+          ? "Use API key: " + key.name + " · OpenCode"
+          : keys.length === 1 && key.name === "API key"
           ? "Use API key"
           : "Use API key: " + key.name
       )
@@ -76,6 +82,26 @@ export function createPicker(
   let error = "";
   let generation = 0;
 
+  let hint = "";
+  async function prepare(key: PickerState["keys"][number]) {
+    if (stopped || failed || pending || busy) return;
+    pending = true;
+    error = "";
+    render();
+    try {
+      const result = await client.rpc(enableProfile, { keyId: key.id });
+      hint =
+        "Choose " +
+        result.label +
+        " in the model menu to switch this chat on the next message.";
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : "Provider setup failed";
+      throw cause;
+    } finally {
+      pending = false;
+      render();
+    }
+  }
   function render() {
     if (stopped) return;
     if (failed || !data) {
@@ -112,6 +138,7 @@ export function createPicker(
           error = "";
           render();
           try {
+            hint = "";
             await client.rpc(choose, { agentId, mode });
           } catch (cause) {
             error =
@@ -126,6 +153,18 @@ export function createPicker(
         },
       },
     }));
+    for (const key of data.keys) {
+      if (key.harness !== "pi" && key.harness !== "omp") continue;
+      const name = key.harness === "pi" ? "Pi" : "Oh My Pi";
+      items.push({
+        kind: "item",
+        id: "profile-" + key.id,
+        icon: "Plus",
+        title: "Add " + name + " API to model menu · " + key.name,
+        disabled: pending || busy,
+        behavior: { kind: "action", onPress: () => prepare(key) },
+      });
+    }
     if (data.invalid)
       items.push({
         kind: "item",
@@ -135,9 +174,15 @@ export function createPicker(
         behavior: { kind: "action", onPress() {} },
       });
     button.update({
-      title: error || title,
+      title: error || hint || title,
       disabled: false,
-      label: pending ? "Switching…" : error ? "Auth: retry" : label(data),
+      label: pending
+        ? "Switching…"
+        : error
+        ? "Auth: retry"
+        : hint
+        ? "Pick model ↓"
+        : label(data),
       behavior: { kind: "menu", items },
     });
   }

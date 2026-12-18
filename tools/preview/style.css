@@ -220,10 +220,13 @@ footer {
 .native-row > div:first-child { min-width:0; flex:999 1 100px; overflow-wrap:anywhere; }
 .native-row > div:not(:first-child) { max-width:100%; }
 .native-row strong { font-weight:400; }
-.native-row small { display:block; color:#a7b2ac; font-size:12px; margin-top:3px; }
+.native-row small { display:block; color:#a4b4a9; font-size:12px; margin-top:3px; }
 .native-row > input {
   flex:1 1 240px; min-width:0; max-width:100%; padding:8px 12px; color:inherit;
   background:#343d38; border:none; border-radius:6px; height:32px;
 }
 .native-row input { color-scheme:dark; font-family:inherit; }
 .sidebar-row:not(.active) { background:transparent; border-color:transparent; color:#a4b4a9; }
+.native-row > select { flex:1 1 240px; min-width:0; max-width:100%; padding:7px 10px; background:#343d38; color:inherit; border:1px solid #414e46; border-radius:6px; }
+.composer-area { margin-top: 215px; }
+.menu { width:min(365px,calc(100vw - 72px)); }

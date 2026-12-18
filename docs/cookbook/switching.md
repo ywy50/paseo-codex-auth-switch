@@ -37,6 +37,22 @@ If the pill shows **Auth: retry**, the switch failed. Review the error and [chec
 
 ## Background
 
+### Return from an older OpenCode API profile
+
+If this tab uses the **OpenCode API** provider from an earlier build, confirm the key's saved harness is OpenCode. Press **Keep key for Codex**. When **Key ready · Select Codex** appears, select the built-in Codex provider and model once. Send your next real message in that tab. Paseo performs its normal context handoff and the plugin uses the saved key on that first Codex turn. After that use only the key pill. A chat already on Codex skips this step.
+
+### OpenCode fails to start or stops during a turn
+
+Check `node --version`, `codex --version` and `opencode acp --help` on the daemon host. Confirm the installation includes `server/bridge.mjs`, `server/native.mjs` and `server/opencode.mjs`. Reload the updated plugin with `paseo plugin reload codex-auth`. The bridge revision in the launch environment lets Paseo reopen the session on the next idle prompt. An active turn keeps its current process.
+
+While the chat is idle, OpenCode stays in memory under the same bridge. If it exits, the next prompt starts it again and loads matching history. The bridge never resends a failed prompt on its own. Check the result of any unfinished tool before repeating the request.
+
+In Build, check a new shell action for the command and exit status. Previous tool rows remain in history. If the old “turn already attempted” error returns, reload that idle agent in Paseo and confirm its key selection. A relay reconnect and a Codex stream retry are separate events. Check the timeline before manually resending any command.
+
+
+If the picker shows an API key but you see a ChatGPT limit, check for a second account plugin. ZeroSub can remove or replace both Codex home variables after the picker runs. API mode now restores those paths with a launch wrapper just before Codex starts. A second incompatible wrapper blocks launch. The key stays in the private file. A check mark records the requested mode and cannot confirm billing.
+
+
 The picker tracks workspace agents. The server rejects concurrent changes and busy agents. A failed agent reload rolls the saved selection back. It does not send a prompt to test recovery.
 
 ## Verify

@@ -22,16 +22,33 @@ export const state = defineRpc({
 export const keyFiles = defineRpc({
   name: "codex-auth.key-files",
   input: z.object({}),
-  output: z.array(z.object({ id: z.string(), name: z.string() })),
+  output: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      harness: z.enum(["opencode", "pi", "omp"]).optional(),
+      inline: z.boolean().optional(),
+    })
+  ),
 });
 export const choose = defineRpc({
   name: "codex-auth.choose",
   input: z.object({ agentId: z.string(), mode }),
   output: z.object({ ok: z.literal(true) }),
 });
+// Legacy provider tabs need a native handoff before a Codex launcher can run.
+export const keepKey = defineRpc({
+  name: "codex-auth.keep-key",
+  input: z.object({ agentId: z.string() }),
+  output: z.object({ ok: z.literal(true) }),
+});
 export const picker = defineSubscription({
   name: "codex-auth.picker",
-  input: z.object({ agentId: z.string(), labelOnly: z.boolean().optional(), menuUpdates: z.boolean().optional() }),
+  input: z.object({
+    agentId: z.string(),
+    labelOnly: z.boolean().optional(),
+    menuUpdates: z.boolean().optional(),
+  }),
   event: z.object({
     selected: mode,
     keys: keyFiles.output,
@@ -44,4 +61,19 @@ export const spendingChanged = defineSubscription({
   name: "codex-auth.spending-changed",
   input: z.object({}),
   event: z.object({}),
+});
+
+export const selectSpeed = defineRpc({
+  name: "codex-auth.select-speed",
+  input: z.object({
+    id: z.string().uuid(),
+    tier: z.enum(["default", "priority", "flex"]),
+  }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const enableProfile = defineRpc({
+  name: "codex-auth.enable-profile",
+  input: z.object({ keyId: z.string() }),
+  output: z.object({ provider: z.string(), label: z.string() }),
 });

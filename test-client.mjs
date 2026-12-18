@@ -136,3 +136,98 @@ test("reconnect ignores stale events and releases the final subscription once", 
   assert.equal(removed(), 1);
   assert.ok(subscriptions[1].released);
 });
+
+test("OpenCode keys switch the current Codex agent directly", async () => {
+  const { pill, button, subscriptions } = mountPicker(
+    async (contract, input) => {
+      assert.equal(contract.name, "codex-auth.choose");
+      assert.deepEqual(input, { agentId: "agent", mode: "api:work" });
+    }
+  );
+  subscriptions[0].receive({
+    selected: "regular",
+    keys: [{ id: "work", name: "Work", harness: "opencode", inline: true }],
+    invalid: false,
+  });
+  assert.deepEqual(
+    button.behavior.items.map((i) => i.id),
+    ["regular", "key-work"]
+  );
+  await button.behavior.items[1].behavior.onPress();
+  subscriptions[0].receive({
+    selected: "api:work",
+    keys: [],
+    single: true,
+    invalid: false,
+  });
+  assert.match(button.label, /API key · Work · OpenCode/);
+  pill.stop();
+});
+
+test("OpenCode forwards the current image and keeps history separate from the request", async () => {
+  const { prompt } = await import("./server/opencode.mjs");
+  const image = {
+    type: "input_image",
+    image_url: "data:image/png;base64,aW1hZ2U=",
+  };
+  const blocks = prompt([
+    {
+      type: "message",
+      role: "user",
+      content: [image, { type: "input_text", text: "before" }],
+    },
+    {
+      type: "custom_tool_call_output",
+      call_id: "image-call",
+      output: [image, { type: "input_text", text: "tool context" }],
+    },
+    { type: "reasoning", encrypted_content: "private" },
+    {
+      type: "message",
+      role: "assistant",
+      content: [{ type: "output_text", text: "previous reply" }],
+    },
+    {
+      type: "message",
+      role: "user",
+      content: [image, { type: "input_text", text: "current" }],
+    },
+  ]);
+  assert.match(blocks[0].text, /previous reply/);
+  assert.match(blocks[0].text, /tool context/);
+  assert.doesNotMatch(blocks[0].text, /private|aW1hZ2U=|current/);
+  assert.deepEqual(blocks.slice(1), [
+    { type: "image", mimeType: "image/png", data: "aW1hZ2U=" },
+    { type: "text", text: "current" },
+  ]);
+});
+
+test("Plan overrides full access and default never grants unattended command execution", async () => {
+  const { permissions } = await import("./server/opencode.mjs");
+  assert.equal(
+    permissions({ plan: true, sandbox: "dangerFullAccess" })["*"],
+    "deny"
+  );
+  assert.equal(permissions({ sandbox: "readOnly" })["*"], "deny");
+  assert.equal(permissions({ sandbox: "workspaceWrite" })["*"], "ask");
+  assert.equal(permissions({})["*"], "ask");
+});
+
+test("OpenCode maps plan and speed without granting automatic approval for auto-review", async () => {
+  const { openCodeControls, serviceTier } = await import(
+    "./shared/composer.ts"
+  );
+  assert.deepEqual(openCodeControls("auto-review", {}), {
+    modeId: "build",
+    providerOptions: { auto_accept: false },
+  });
+  assert.equal(
+    openCodeControls("full-access", { plan_mode: true }).providerOptions
+      .auto_accept,
+    false
+  );
+  assert.equal(openCodeControls("auto", { plan_mode: true }).modeId, "plan");
+  assert.equal(serviceTier("fast"), "priority");
+  assert.equal(serviceTier("flex"), "flex");
+  assert.equal(serviceTier(undefined), "default");
+});
